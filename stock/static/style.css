@@ -220,3 +220,14 @@ background:color-mix(in oklab,var(--c) var(--k),var(--card));box-shadow:inset 0 
  .brand{padding:26px 24px}.brand .row-btn{width:100%}
 }
 @media(prefers-reduced-motion:reduce){.pulse{display:none}}
+
+/* 차트 도구 */
+.tools-row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center}
+.tools-row>button{min-height:40px;padding:0 16px;border-radius:20px;background:var(--fill);font-size:15px;font-weight:600;color:var(--sub);transition:transform .35s var(--spring)}
+.tools-row>button:active{transform:scale(.92)}.tools-row>.on{background:var(--main);color:var(--on-main)}
+#pens{margin-top:14px;animation:rise .4s var(--soft)}
+.dots{display:flex;gap:10px;padding:0 4px}
+.dots button{width:30px;height:30px;border-radius:50%;transition:transform .35s var(--spring);box-shadow:inset 0 0 0 2px var(--card),0 0 0 1px var(--line)}
+.dots .on{transform:scale(1.15);box-shadow:0 0 0 3px var(--card),0 0 0 5px var(--main)}
+.chartcard.full{position:fixed;inset:0;z-index:50;border-radius:0;display:flex;flex-direction:column;overflow:auto;padding-top:calc(16px + env(safe-area-inset-top));padding-bottom:calc(16px + env(safe-area-inset-bottom));animation:pop .35s var(--soft)}
+.full .chartbox{flex:1;min-height:200px}.full #chart{position:absolute;inset:0;height:100%}

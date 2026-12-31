@@ -59,21 +59,48 @@ function showNotice(p) {
 }
 
 // ---------- 종목 ----------
+const TOOLS = { move: "옮기기", pen: "펜", line: "선", h: "가로선", rect: "네모", fib: "되돌림", memo: "메모", erase: "지우개" };
+const COLORS = [["--ink", "검정"], ["--up", "빨강"], ["--down", "파랑"], ["--sun", "노랑"], ["--main", "초록"]];
+const saved = (k, d) => { try { return JSON.parse(localStorage[k]) ?? d; } catch { return d; } };
+const store = (k, v) => { try { localStorage[k] = JSON.stringify(v); } catch { toast("저장 공간이 부족해요", { bad: true }); } };
 let chartTf = 60, chartMode = "line";
 PAGES.s = (main, id) => {
   id = Number(id);
   document.body.classList.add("stock");
   const o = { side: "BUY", type: "MARKET", pos: "LONG" };
   let d, first = true;
-  put(main, html`<div class="two"><div class="stack"><section class="card"><div id="info"></div><div class="chart-top" id="readout"></div><div class="chartbox"><canvas id="chart" role="img" aria-label="가격 차트"></canvas><i class="pulse" id="dot"></i></div>
+  put(main, html`<div class="two"><div class="stack"><section class="card chartcard"><div id="info"></div><div class="chart-top" id="readout"></div><div class="chartbox"><canvas id="chart" role="img" aria-label="가격 차트"></canvas><i class="pulse" id="dot"></i></div>
     <div class="chart-ctl"><div class="seg" data-g="tf" id="tf">${[[60, "1분"], [300, "5분"], [3600, "1시간"], [86400, "1일"]].map(([k, l]) => html`<button data-tf="${k}">${l}</button>`)}</div>
-    <div class="seg" data-g="mode" id="mode"><button data-mode="line">선</button><button data-mode="candle">봉</button></div></div></section>
+    <div class="seg" data-g="mode" id="mode"><button data-mode="line">선</button><button data-mode="candle">봉</button></div></div>
+    <div class="tools-row"><button data-pen aria-expanded="false">그리기</button><button data-ind>지표</button><button data-zoom="0.7" aria-label="확대">＋</button><button data-zoom="1.4" aria-label="축소">－</button><button data-full>크게 보기</button></div>
+    <div id="pens" hidden><div class="chips" data-g="pen">${Object.entries(TOOLS).map(([k, l]) => html`<button data-tool="${k}">${l}</button>`)}</div>
+    <div class="tools-row"><span class="dots">${COLORS.map(([k, l]) => html`<button data-color="${k}" aria-label="${l}" style="background:var(${k})"></button>`)}</span><button data-magnet aria-pressed="false">자석</button><button data-undo>되돌리기</button><button data-wipe>모두 지우기</button></div><p class="hint">${matchMedia("(pointer:fine)").matches ? "Ctrl을 누르고 그리면 봉에 딱 붙어요. Shift는 각도 맞추기, Ctrl+Z는 되돌리기, Delete는 지우기예요." : "자석을 켜면 봉에 딱 붙어요. 두 손가락으로 확대할 수 있어요."}</p></div></section>
     <div id="holding"></div><section class="card" id="facts"></section><section class="card" id="book"></section><div id="snews"></div></div>
     <aside class="card order" id="order"><button class="x" data-shut aria-label="주문창 닫기" id="grab"></button><div class="seg" data-g="sides" id="sides"></div><form novalidate id="of"></form></aside></div>
     <div class="cta"><button class="btn sell" data-open="SELL">판매하기</button><button class="btn red" data-open="BUY">구매하기</button></div>`);
   const ch = new StockChart($("#chart"), $("#readout"));
   ch.mode = chartMode; ch.dot = $("#dot");
   let lastTf = 0;
+  ch.shapes = saved("draw" + id, []); ch.magnet = saved("magnet", false); ch.ind = saved("ind", {});
+  ch.onchange = () => store("draw" + id, ch.shapes);
+  ch.onmemo = add => formPopup("메모", [{ k: "text", label: "내용", ph: "예: 여기서 사기" }], "붙이기", async v => {
+    const t = v.text.trim().slice(0, 40); if (!t) throw new Error("내용을 입력해 주세요."); add(t);
+  });
+  const pens = (tool, color = ch.color) => {
+    ch.tool = tool; ch.color = color; ch.hover = null; $("#pens").hidden = !tool; $("#chart").style.touchAction = tool ? "none" : "";
+    $("[data-pen]").classList.toggle("on", !!tool); $("[data-pen]").setAttribute("aria-expanded", !!tool);
+    document.querySelectorAll("[data-tool]").forEach(b => b.classList.toggle("on", b.dataset.tool === tool));
+    document.querySelectorAll("[data-color]").forEach(b => b.classList.toggle("on", b.dataset.color === color));
+    $("[data-magnet]").classList.toggle("on", ch.magnet); $("[data-magnet]").setAttribute("aria-pressed", ch.magnet);
+    glide($("#pens")); ch.draw();
+  };
+  const full = on => { const c = $(".chartcard"); c.classList.toggle("full", on ?? !c.classList.contains("full")); const f = c.classList.contains("full"); $("[data-full]").textContent = f ? "작게 보기" : "크게 보기"; document.body.style.overflow = f ? "hidden" : ""; glide(c); };
+  const onEsc = e => {
+    if ($("dialog[open]") || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); ch.undo(); }
+    if ((e.key === "Delete" || e.key === "Backspace") && ch.picked) { e.preventDefault(); ch.remove(ch.picked); }
+    if (e.key === "Escape") { if (ch.tool) pens(null); else full(false); } };
+  addEventListener("keydown", onEsc);
   const marks = () => {
     document.querySelectorAll("[data-tf]").forEach(b => b.classList.toggle("on", +b.dataset.tf === chartTf));
     document.querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === chartMode));
@@ -122,6 +149,18 @@ PAGES.s = (main, id) => {
     const x = b.dataset;
     if (x.tf) { chartTf = +x.tf; ch.off = 0; ch.hover = null; marks(); refresh(); }
     if (x.mode) { chartMode = ch.mode = x.mode; marks(); ch.update(ch.data, true); }
+    if ("pen" in x) pens(ch.tool ? null : "pen");
+    if (x.tool) pens(x.tool);
+    if (x.color) {
+      if (ch.picked && (!ch.tool || ch.tool === "move")) { ch.remember(); ch.picked.c = x.color; ch.onchange(); }  // 고른 그림의 색도 바꾼다
+      pens(ch.tool === "erase" ? "pen" : ch.tool, x.color);
+    }
+    if ("undo" in x) ch.undo();
+    if ("magnet" in x) { ch.magnet = !ch.magnet; store("magnet", ch.magnet); pens(ch.tool); }
+    if ("wipe" in x && ch.shapes.length && await ask("그림을 모두 지울까요?", "이 종목에 그린 것이 모두 사라져요.", "모두 지우기", true)) { ch.remember(); ch.shapes = []; ch.picked = null; ch.onchange(); ch.draw(); }
+    if (x.zoom) { ch.zoom(ch.count * x.zoom); ch.draw(); }
+    if ("full" in x) full();
+    if ("ind" in x) formPopup("지표", [{ k: "ma", label: "이동평균선", type: "toggle", value: ch.ind.ma, hint: "최근 5·20·60개의 평균 가격" }, { k: "bb", label: "볼린저밴드", type: "toggle", value: ch.ind.bb, hint: "가격이 보통 움직이는 범위" }], "적용", async v => { ch.ind = v; store("ind", v); ch.draw(); });
     if (x.side) { o.side = x.side; form(); }
     if (x.type) { o.type = x.type; form(); }
     if (x.pos) { o.pos = x.pos; form(); }
@@ -168,7 +207,7 @@ PAGES.s = (main, id) => {
       put("#book", html`<h2 style="margin-bottom:12px">대기 중인 주문</h2>${d.book.SELL.length + d.book.BUY.length ? html`<div class="book">${bk([...d.book.SELL].reverse(), "down")}<div><b>지금 ${won(s.price)}</b></div>${bk(d.book.BUY, "up")}</div>` : html`<p class="sub">가격을 정해 놓고 기다리는 주문이 없어요.</p>`}`);
       put("#snews", d.news.length ? html`<section class="card"><h2 style="margin-bottom:8px">종목·시장 뉴스</h2><div class="list">${d.news.map(newsItem)}</div></section>` : html``);
       if (first) { first = false; form(); } else calc();
-    }, leave() { ch.ro.disconnect(); document.body.classList.remove("stock", "ordering"); document.body.onclick = null; }
+    }, leave() { ch.ro.disconnect(); removeEventListener("keydown", onEsc); document.body.style.overflow = ""; document.body.classList.remove("stock", "ordering"); document.body.onclick = null; }
   };
 };
 const src = x => x.stock || { NOTICE: "공지", WORLD: "세계", SECTOR: x.sector + " 업종" }[x.category] || "뉴스";
