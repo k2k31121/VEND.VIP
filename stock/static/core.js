@@ -5,7 +5,7 @@ const esc = v => v instanceof Raw ? v.s : Array.isArray(v) ? v.map(esc).join("")
   String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const html = (p, ...v) => new Raw(p.reduce((a, s, i) => a + s + (i < v.length ? esc(v[i]) : ""), ""));
 const $ = (s, r = document) => r.querySelector(s);
-const put = (el, h) => { if (typeof el === "string") el = $(el); if (el && el._h !== h.s) { el.innerHTML = h.s; el._h = h.s; } };
+const put = (el, h) => { if (typeof el === "string") el = $(el); if (el && el._h !== h.s) { el.innerHTML = h.s; el._h = h.s; glide(el); rolls(el); } };
 
 // ---------- 표시 ----------
 const TZ = { timeZone: "Asia/Seoul" };
@@ -57,11 +57,22 @@ function toast(title, opt = {}) {
 function popup(content, cls = "") {
   const d = document.createElement("dialog");
   d.className = cls;
-  put(d, html`<div class="dlg">${content}</div>`);
+  put(d, html`<div class="grab" aria-hidden="true"></div><div class="dlg">${content}</div>`);
   document.body.append(d);
   d.addEventListener("close", () => { if (d.contains($("#toasts"))) document.body.append($("#toasts")); d.remove(); });
   d.addEventListener("click", e => { if (e.target === d || e.target.closest("[data-close]")) d.close(); });
-  d.showModal();
+  const end = d.close.bind(d);
+  let closing = false;
+  d.close = (from = 0) => {  // 부드럽게 내려간 뒤 닫힌다
+    if (closing) return;
+    closing = true; d.classList.add("closing");
+    const low = innerWidth <= 860;
+    const a = play(d, [{ transform: `translateY(${from}px)`, opacity: 1 }, { transform: low ? "translateY(100%)" : "translateY(20px) scale(.96)", opacity: low ? 1 : 0 }], low ? 240 : 160, "ease-in", { fill: "forwards" });
+    if (a) a.finished.then(end, end); else end();
+  };
+  d.addEventListener("cancel", e => { e.preventDefault(); d.close(); });
+  dragClose(d, d.firstChild, y => d.close(y));
+  d.showModal(); glide(d);
   return d;
 }
 /** 확인 팝업. 확인을 누르면 true. */

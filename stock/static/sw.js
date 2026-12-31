@@ -1,5 +1,5 @@
 // 화면 파일만 저장한다. 시세와 계좌(/api)는 항상 서버에서 받는다.
-const CACHE = "vend-1";
+const CACHE = "vend-2";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", e => e.waitUntil(clients.claim()));
 self.addEventListener("fetch", e => {

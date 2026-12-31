@@ -7,8 +7,9 @@ async function loadMe() { const r = await api("me"); ME = r.user; SIGNUP = r.sig
 function setBadge(c) { const b = $("#bell"); if (b) put(b, html`${icon("bell")}${c ? html`<span class="badge">${c > 9 ? "9+" : c}</span>` : ""}`); }
 function shell() {
   const on = k => k === curName || (k === "home" && curName === "s") || (k === "events" && curName === "contest") ? "on" : "";
-  put("#top", html`<div class="bar"><a class="logo" href="#/">VEND<i>모의투자</i></a><nav class="links">${MENU.map(([k, h, l]) => html`<a href="${h}" class="${on(k)}">${l}</a>`)}</nav><div class="tools">${ME ? html`
+  put("#top", html`<div class="bar"><a class="logo" href="#/">VEND<i>모의투자</i></a><nav class="links" data-g="links">${MENU.map(([k, h, l]) => html`<a href="${h}" class="${on(k)}">${l}</a>`)}</nav><div class="tools">${ME ? html`
     ${ME.role !== "user" ? html`<a class="icon" href="#/admin" aria-label="관리자" title="관리자">${icon("admin")}</a>` : ""}<a class="icon" id="bell" href="#/notifs" aria-label="알림" title="알림">${icon("bell")}</a><a class="icon" href="#/profile" aria-label="내 정보" title="내 정보">${icon("user")}</a>` : html`<a class="btn s" href="#/login">로그인</a>`}</div></div>`);
+  $("#tabs").dataset.g = "tabs";
   put("#tabs", html`${MENU.map(([k, h, l]) => html`<a href="${h}" class="${on(k)}">${icon(k)}${l}</a>`)}`);
 }
 
@@ -33,7 +34,8 @@ function route() {
   if (PRIVATE.includes(curName) && !ME) { location.replace("#/login"); return; }
   if (["login", "join"].includes(curName) && ME) { location.replace("#/"); return; }
   const old = $("#main"), main = old.cloneNode(false);  // 이전 화면의 이벤트를 모두 떼어낸다
-  main.className = ["home", "s", "admin"].includes(curName) ? "" : "narrow";
+  main.className = (["home", "s", "admin"].includes(curName) ? "" : "narrow ") + "enter";  // 카드가 차례로 떠오른다
+  setTimeout(() => main.classList.remove("enter"), 1100);
   old.replaceWith(main);
   cur = {}; shell();
   cur = PAGES[curName](main, ...args);
@@ -60,11 +62,11 @@ async function pollNotifs() {
 document.addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b) return;
   const x = b.dataset;
-  const run = async (fn, msg) => { b.disabled = true; try { await fn(); toast(msg); } catch (er) { toast(er.message, { bad: true }); } b.disabled = false; $("#main")._h = null; refresh(); };
+  const run = async (fn, msg, party) => { b.disabled = true; try { await fn(); toast(msg); if (party) cheer(); } catch (er) { toast(er.message, { bad: true }); } b.disabled = false; $("#main")._h = null; refresh(); };
   if (x.cancel) run(() => api(`orders/${x.cancel}/cancel`, {}), "주문을 취소했어요");
   if (x.closepos && await ask("레버리지 거래를 정리할까요?", "지금 가격으로 손익이 확정돼요.", "정리하기")) run(() => api(`positions/${x.closepos}/close`, {}), "정리했어요");
-  if (x.claim && !needLogin()) run(() => api(`events/${x.claim}/claim`, {}), "보상을 받았어요");
-  if (x.join && !needLogin()) run(() => api(`contests/${x.join}/join`, {}), "대회에 참가했어요");
+  if (x.claim && !needLogin()) run(() => api(`events/${x.claim}/claim`, {}), "보상을 받았어요", true);
+  if (x.join && !needLogin()) run(() => api(`contests/${x.join}/join`, {}), "대회에 참가했어요", true);
   if (x.delalert) { await run(() => api(`alerts/${x.delalert}/delete`, {}), "알림을 지웠어요"); b.closest(".item").remove(); }
 });
 

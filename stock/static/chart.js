@@ -10,6 +10,20 @@ function fit(cv) {
 
 /** 종목 차트. data = [[시각, 시가, 고가, 저가, 종가, 거래량], ...] 끌어서 이동, 휠로 확대. */
 class StockChart {
+  /** 새 데이터. 마지막 가격은 이전 값에서 부드럽게 이동하고, fresh면 왼쪽부터 그려진다. */
+  update(data, fresh) {
+    const was = this.data.length ? this.data.at(-1)[4] : null, now = data.length ? data.at(-1)[4] : null;
+    this.data = data; this.tween = null; this.reveal = 1; cancelAnimationFrame(this.raf);
+    if (CALM.matches || now == null || (!fresh && was === now)) return this.draw();
+    const t0 = performance.now(), ms = fresh ? 750 : 550;
+    const go = t => {
+      const k = Math.min(1, Math.max(0, (t - t0) / ms)), e = 1 - (1 - k) ** 3;
+      if (fresh) this.reveal = e; else this.tween = k < 1 ? was + (now - was) * e : null;
+      this.draw();
+      if (k < 1) this.raf = requestAnimationFrame(go);
+    };
+    go(t0);
+  }
   constructor(cv, info) {
     Object.assign(this, { cv, info, data: [], mode: "line", tf: 60, count: 90, off: 0, hover: null, avg: null });
     let drag = null;
@@ -34,7 +48,8 @@ class StockChart {
   }
   draw() {
     const [c, W, H] = fit(this.cv);
-    const D = this.data;
+    let D = this.data;
+    if (D.length && this.tween != null) { const z = D.at(-1), p = this.tween; D = [...D.slice(0, -1), [z[0], z[1], Math.max(z[1], p), Math.min(z[1], p), p, z[5]]]; }
     if (!D.length || !W) return;
     this.off = Math.max(0, Math.min(this.off, D.length - Math.min(D.length, this.count)));
     const end = D.length - this.off, v = D.slice(Math.max(0, end - this.count), end);
@@ -56,19 +71,29 @@ class StockChart {
     const every = Math.ceil(80 / step);
     for (let i = Math.floor(every / 2); i < v.length; i += every) if (X(i) > 24 && X(i) < pw - 24) c.fillText(this.label(v[i][0]), X(i), H - 9);
     const bw = Math.max(1, Math.min(14, step * .68));
+    const shown = this.reveal ?? 1;
+    c.save(); if (shown < 1) { c.beginPath(); c.rect(0, 0, pw * shown, H); c.clip(); }
     v.forEach((k, i) => {
       const col = k[4] >= k[1] ? up : dn;
-      if (k[5]) { c.globalAlpha = .35; c.fillStyle = col; const h = Math.max(2, k[5] / vm * volH); c.fillRect(X(i) - bw / 2, H - bottom - h, bw, h); c.globalAlpha = 1; }
+      if (k[5]) { c.globalAlpha = .35; c.fillStyle = col; const h = Math.max(2, k[5] / vm * volH); c.beginPath(); c.roundRect(X(i) - bw / 2, H - bottom - h, bw, h, Math.min(4, bw / 2)); c.fill(); c.globalAlpha = 1; }
       if (line) return;
       c.strokeStyle = c.fillStyle = col;
       c.beginPath(); c.moveTo(X(i), Y(k[2])); c.lineTo(X(i), Y(k[3])); c.stroke();
-      c.fillRect(X(i) - bw / 2, Math.min(Y(k[1]), Y(k[4])), bw, Math.max(1, Math.abs(Y(k[1]) - Y(k[4]))));
+      c.beginPath(); c.roundRect(X(i) - bw / 2, Math.min(Y(k[1]), Y(k[4])), bw, Math.max(1.5, Math.abs(Y(k[1]) - Y(k[4]))), Math.min(4, bw / 2)); c.fill();
     });
     if (line) {
       const col = v.at(-1)[4] >= v[0][4] ? up : dn;
       c.beginPath(); v.forEach((k, i) => i ? c.lineTo(X(i), Y(k[4])) : c.moveTo(X(i), Y(k[4])));
-      c.strokeStyle = col; c.lineWidth = 2.2; c.lineJoin = "round"; c.stroke();
-      c.beginPath(); c.arc(X(v.length - 1), Y(v.at(-1)[4]), 4, 0, 7); c.fillStyle = col; c.fill(); c.lineWidth = 1;
+      c.strokeStyle = col; c.lineWidth = 3.2; c.lineJoin = c.lineCap = "round"; c.stroke();
+      c.lineTo(X(v.length - 1), ph + 8); c.lineTo(X(0), ph + 8); c.closePath();
+      const gr = c.createLinearGradient(0, top, 0, ph + 8); gr.addColorStop(0, col); gr.addColorStop(1, "transparent");
+      c.globalAlpha = .16; c.fillStyle = gr; c.fill(); c.globalAlpha = 1;
+      c.beginPath(); c.arc(X(v.length - 1), Y(v.at(-1)[4]), 5.5, 0, 7); c.fillStyle = col; c.fill(); c.lineWidth = 1;
+    }
+    c.restore();
+    if (this.dot) {  // 지금 가격에서 맥박처럼 퍼지는 점
+      const z = v.at(-1);
+      this.dot.style.cssText = `transform:translate(${X(v.length - 1)}px,${Y(z[4])}px);color:${z[4] >= (line ? v[0][4] : z[1]) ? up : dn};opacity:${!this.off && shown === 1 ? 1 : 0}`;
     }
     if (this.avg && this.avg > lo && this.avg < hi) {
       c.setLineDash([5, 4]); c.strokeStyle = sub; c.beginPath(); c.moveTo(0, Y(this.avg)); c.lineTo(pw, Y(this.avg)); c.stroke(); c.setLineDash([]);
@@ -76,7 +101,7 @@ class StockChart {
     }
     const last = D.at(-1)[4];
     if (last > lo && last < hi) {
-      c.fillStyle = css("--ink"); c.beginPath(); c.roundRect(pw + 3, Y(last) - 10, W - pw - 3, 20, 5); c.fill();
+      c.fillStyle = css("--ink"); c.beginPath(); c.roundRect(pw + 3, Y(last) - 10, W - pw - 3, 20, 10); c.fill();
       c.fillStyle = css("--card"); c.textAlign = "left"; c.fillText(n(last), pw + 8, Y(last));
     }
     let k = v.at(-1);

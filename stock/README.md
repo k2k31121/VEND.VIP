@@ -25,5 +25,5 @@ python app.py            # http://localhost:8000
 
 - `app.py` API, 로그인, 관리자 · `engine.py` 시세 · `trade.py` 체결·레버리지 · `contest.py` 랭킹·대회 · `db.py` 저장
 - `newsroom.py` 자동 뉴스와 주가 영향. 뉴스 문구는 맨 위 목록에서 고칠 수 있습니다
-- `static/` 화면 · `tests/` 테스트 (`python -m pytest`)
+- `static/` 화면 (`motion.js` 움직임과 버블 시장, `chart.js` 차트) · `tests/` 테스트 (`python -m pytest`)
 - 글꼴: Pretendard (SIL OFL, `static/font/LICENSE.txt`)

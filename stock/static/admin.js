@@ -8,7 +8,7 @@ const STATUS = { active: "정상", frozen: "거래 정지", banned: "차단" };
 const tryDo = async (fn, msg) => { try { await fn(); toast(msg); refresh(); } catch (e) { toast(e.message, { bad: true }); } };
 
 PAGES.admin = (main, tab = "", arg) => {
-  put(main, html`<div class="pad"><h1>관리자</h1></div><div class="chips card" style="padding-top:14px;padding-bottom:14px">${Object.entries(ADMIN).filter(([, v]) => v[1]()).map(([k, v]) => html`<a href="#/admin/${k}" class="${k === tab ? "on" : ""}" style="${k === tab ? "" : "background:none"}">${v[0]}</a>`)}</div><div id="adm" class="stack"></div>`);
+  put(main, html`<div class="pad"><h1>관리자</h1></div><div class="card" style="padding-top:14px;padding-bottom:14px"><div class="chips" data-g="admin">${Object.entries(ADMIN).filter(([, v]) => v[1]()).map(([k, v]) => html`<a href="#/admin/${k}" class="${k === tab ? "on" : ""}" style="background:none">${v[0]}</a>`)}</div></div><div id="adm" class="stack"></div>`);
   if (!ADMIN[tab] || !ADMIN[tab][1]()) { put("#adm", html`<p class="card empty">권한이 없어요.</p>`); return {}; }
   return (tab === "users" && arg ? A.user : A[tab || "home"])($("#adm"), arg);
 };
@@ -49,7 +49,7 @@ A.user = (box, id) => {
     const edit = ME.role === "owner" || u.role === "user";
     put(box, html`<section class="card"><div class="head"><div><h2>${u.name}</h2><small>${u.email} · ${u.account} · ${when(u.created)} 가입</small></div><span class="tag ${u.status === "active" ? "" : "red"}">${STATUS[u.status]}</span></div>
       <div class="grid2" style="margin:12px 0 20px">${stat("총자산", won(p.total))}${stat("현금", won(p.cash))}${stat("주식", won(p.stock_value))}${stat("평가손익", html`<span class="${tone(p.pnl)}" style="font-size:inherit;display:inline">${sign(p.pnl)}원</span>`)}</div>
-      ${edit ? html`<div class="chips" style="flex-wrap:wrap">${can("money") ? html`<button class="btn s" data-u="IN" style="color:#fff;background:var(--main)">입금</button><button data-u="OUT">출금</button><button data-u="shares">주식 주기·회수</button>` : ""}${can("users") ? html`<button data-u="edit">정보·상태 수정</button>` : ""}${can("owner") && u.role !== "owner" ? html`<button data-u="perms">관리자 권한</button>` : ""}</div>` : html`<p class="note">관리자 계정은 소유자만 바꿀 수 있어요.</p>`}</section>
+      ${edit ? html`<div class="chips" style="flex-wrap:wrap">${can("money") ? html`<button class="btn s" data-u="IN" style="color:var(--on-main);background:var(--main)">입금</button><button data-u="OUT">출금</button><button data-u="shares">주식 주기·회수</button>` : ""}${can("users") ? html`<button data-u="edit">정보·상태 수정</button>` : ""}${can("owner") && u.role !== "owner" ? html`<button data-u="perms">관리자 권한</button>` : ""}</div>` : html`<p class="note">관리자 계정은 소유자만 바꿀 수 있어요.</p>`}</section>
       <section class="card"><h2 style="margin-bottom:8px">보유 주식</h2>${p.holdings.length ? html`<div class="list">${p.holdings.map(h => html`<div class="item"><span class="mid"><b>${h.name}</b><small>${n(h.qty)}주 · 평균 ${won(h.avg)}</small></span><b class="num">${won(h.value)}</b></div>`)}</div>` : html`<p class="sub">없음</p>`}</section>
       <section class="card"><h2 style="margin-bottom:8px">거래내역</h2><div class="list">${d.ledger.map(ledgerItem)}</div></section>`);
   } };
@@ -149,7 +149,7 @@ A.news = box => {
   };
   return { every: 10000, async load() {
     const a = await api("news?cat=" + cat);
-    put(box, html`<section class="card"><div class="head"><h2>뉴스·공지</h2><button class="btn s" data-new>쓰기</button></div><div class="chips" style="margin-bottom:8px">${Object.entries(NEWS_TABS).map(([k, l]) => html`<button data-cat="${k}" class="${k === cat ? "on" : ""}">${l}</button>`)}</div>${a.length ? html`<div class="list">${a.map(x => html`<div class="item"><span class="mid"><b>${x.title}</b><small>${src(x)} · ${ago(x.created)} ${mood(x)} ${x.auto ? html`<span class="tag">자동</span>` : ""} ${x.popup ? html`<span class="tag blue">팝업</span>` : ""}</small></span><button class="btn gray s" data-del="${x.id}">지우기</button></div>`)}</div>` : html`<p class="empty">아직 글이 없어요.</p>`}</section>`);
+    put(box, html`<section class="card"><div class="head"><h2>뉴스·공지</h2><button class="btn s" data-new>쓰기</button></div><div class="chips" data-g="anews" style="margin-bottom:8px">${Object.entries(NEWS_TABS).map(([k, l]) => html`<button data-cat="${k}" class="${k === cat ? "on" : ""}">${l}</button>`)}</div>${a.length ? html`<div class="list">${a.map(x => html`<div class="item"><span class="mid"><b>${x.title}</b><small>${src(x)} · ${ago(x.created)} ${mood(x)} ${x.auto ? html`<span class="tag">자동</span>` : ""} ${x.popup ? html`<span class="tag blue">팝업</span>` : ""}</small></span><button class="btn gray s" data-del="${x.id}">지우기</button></div>`)}</div>` : html`<p class="empty">아직 글이 없어요.</p>`}</section>`);
   } };
 };
 
