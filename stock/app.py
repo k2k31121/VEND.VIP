@@ -15,6 +15,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import contest
 import db
 import engine
+import newsroom
 import trade
 from trade import Fail, won
 
@@ -163,7 +164,7 @@ def rows(cur):
 
 
 def user_json(u):
-    return {"id": u["id"], "email": u["email"], "hide_rank": u["hide_rank"], "name": u["name"], "account": u["account"], "role": u["role"],
+    return {"id": u["id"], "email": u["email"], "hide_rank": u["hide_rank"], "news_alert": u["news_alert"], "name": u["name"], "account": u["account"], "role": u["role"],
             "status": u["status"], "cash": u["cash"], "locked": u["locked"], "perms": perms_of(u)}
 
 
@@ -290,7 +291,8 @@ def profile():
     name = text(b, "name", "닉네임", 2, 12)
     with db.tx() as con:
         set_name(con, g.user["id"], name)
-        con.execute("UPDATE users SET hide_rank=? WHERE id=?", (1 if b.get("hide_rank") else 0, g.user["id"]))
+        con.execute("UPDATE users SET hide_rank=?, news_alert=? WHERE id=?",
+                    (1 if b.get("hide_rank") else 0, 1 if b.get("news_alert", True) else 0, g.user["id"]))
     return jsonify(ok=True)
 
 
@@ -303,15 +305,33 @@ def me():
 
 
 # ---------- 시세 ----------
+NEWS_SQL = "SELECT n.*,s.name stock FROM news n LEFT JOIN stocks s ON s.id=n.stock_id "
+
+
+def news_json(cur):
+    """정확한 영향 %는 숨기고 호재/악재 방향만 알려 준다."""
+    out = rows(cur)
+    for x in out:
+        x["impact"] = (x["impact"] > 0) - (x["impact"] < 0)
+    return out
+
+
 @app.get("/api/market")
 def market():
     with db.ro() as con:
         s = db.settings(con)
         st = [stock_json(r) for r in con.execute("SELECT * FROM stocks WHERE status!='DELISTED' ORDER BY id")]
-        news = rows(con.execute("""SELECT n.id,n.title,n.created,n.stock_id,s.name stock FROM news n
-            LEFT JOIN stocks s ON s.id=n.stock_id ORDER BY n.id DESC LIMIT 5"""))
-        popup = con.execute("SELECT id,title,body FROM news WHERE popup=1 ORDER BY id DESC LIMIT 1").fetchone()
-    return jsonify(open=s["market_open"] == "1", stocks=st, news=news, popup=dict(popup) if popup else None)
+        news = news_json(con.execute(NEWS_SQL + "WHERE category!='NOTICE' ORDER BY n.id DESC LIMIT 6"))
+        notice = con.execute("SELECT id,title FROM news WHERE category='NOTICE' ORDER BY id DESC LIMIT 1").fetchone()
+        now = time.time()
+        ev = rows(con.execute("""SELECT id,title,kind,reward,ends FROM events
+            WHERE starts<=? AND (ends IS NULL OR ends>?) ORDER BY ends IS NULL, ends LIMIT 3""", (now, now)))
+        pop = con.execute("""SELECT 'e'||id id,title,body,created,'event' type FROM events
+              WHERE popup=1 AND starts<=? AND (ends IS NULL OR ends>?)
+            UNION ALL SELECT 'n'||id,title,body,created,'news' FROM news WHERE popup=1
+            ORDER BY created DESC LIMIT 1""", (now, now)).fetchone()
+    return jsonify(open=s["market_open"] == "1", stocks=st, news=news, events=ev, now=now,
+                   notice=dict(notice) if notice else None, popup=dict(pop) if pop else None)
 
 
 @app.get("/api/sparks")
@@ -326,9 +346,22 @@ def sparks():
 
 @app.get("/api/news")
 def news_list():
+    cats = {"notice": "('NOTICE')", "company": "('COMPANY')", "world": "('WORLD','SECTOR')"}
+    only = cats.get(request.args.get("cat"))
     with db.ro() as con:
-        return jsonify(rows(con.execute("""SELECT n.*,s.name stock FROM news n
-            LEFT JOIN stocks s ON s.id=n.stock_id ORDER BY n.id DESC LIMIT 100""")))
+        return jsonify(news_json(con.execute(
+            NEWS_SQL + (f"WHERE category IN {only} " if only else "") + "ORDER BY n.id DESC LIMIT 100")))
+
+
+def family(con, sid):
+    """종목과 그 구성 종목(ETF·레버리지는 끝까지 따라간다)."""
+    out, todo = set(), [sid]
+    while todo:
+        i = todo.pop()
+        if i not in out:
+            out.add(i)
+            todo += [c for c, _ in json.loads(con.execute("SELECT components FROM stocks WHERE id=?", (i,)).fetchone()[0])]
+    return sorted(out)
 
 
 @app.get("/api/stocks/<int:sid>")
@@ -358,7 +391,10 @@ def stock_detail(sid):
             book[side] = [[r[0], r[1]] for r in con.execute(
                 f"""SELECT limit_price, SUM(qty) FROM orders WHERE status='OPEN' AND stock_id=? AND side=?
                 GROUP BY limit_price ORDER BY limit_price {order} LIMIT 5""", (sid, side))]
-        news = rows(con.execute("SELECT * FROM news WHERE stock_id=? ORDER BY id DESC LIMIT 5", (sid,)))
+        ids = family(con, sid)
+        news = news_json(con.execute(NEWS_SQL + f"""WHERE n.stock_id IN ({','.join('?' * len(ids))})
+            OR category='WORLD' OR (category='SECTOR' AND n.sector IN (SELECT sector FROM stocks
+            WHERE id IN ({','.join('?' * len(ids))}))) ORDER BY n.id DESC LIMIT 6""", (*ids, *ids)))
         mine = None
         if u:
             h = con.execute("SELECT qty,locked,avg FROM holdings WHERE user_id=? AND stock_id=?",
@@ -671,6 +707,7 @@ def stock_fields(con, b, kind, sid=None):
     if kind == "STOCK":
         f["volatility"] = number(b, "volatility", "변동성", 0, 200)
         f["drift"] = number(b, "drift", "추세", -100, 100)
+        f["auto_news"] = 1 if b.get("auto_news", True) else 0
         f["limit_pct"] = number(b, "limit_pct", "상하한가", 0, 99)
         return f
     comps = b.get("components")
@@ -765,7 +802,7 @@ def a_stock_price(sid):
         lo, hi = engine.limits(st)
         if not lo - 1 < price < hi + 1:
             raise Fail(f"상하한가 범위({won(lo):,}~{won(hi):,}원)를 벗어났습니다. 종목 설정에서 상하한가를 0으로 하면 제한이 없어집니다.")
-        con.execute("UPDATE stocks SET pending=?, path=NULL WHERE id=?", (price, sid))
+        con.execute("UPDATE stocks SET pending=?, path=NULL, news_left=0 WHERE id=?", (price, sid))
         audit(con, "가격 변경", f"{st['name']} {won(st['price']):,}→{price:,}원")
     return jsonify(ok=True)
 
@@ -786,7 +823,7 @@ def a_stock_path(sid):
             raise Fail("차트를 다시 그려 주세요.")
         pts = [number({"p": p}, "p", "등락률", -99, 1000) for p in pts]
         minutes = number(b, "minutes", "진행 시간(분)", 1, 10080)
-        con.execute("UPDATE stocks SET path=?, path_base=price, path_dur=?, path_pos=0, pending=NULL WHERE id=?",
+        con.execute("UPDATE stocks SET path=?, path_base=price, path_dur=?, path_pos=0, pending=NULL, news_left=0 WHERE id=?",
                     (json.dumps(pts), minutes * 60, sid))
         audit(con, "차트 시나리오", f"{st['name']} {minutes:g}분, 최종 {pts[-1]:+.1f}%")
     return jsonify(ok=True)
@@ -834,6 +871,9 @@ def a_settings():
         new["signup_bonus"] = number(b, "signup_bonus", "가입 지원금", 0, 10**10, True)
     if "transfer_fee" in b:
         new["transfer_fee"] = number(b, "transfer_fee", "이체 수수료", 0, 10**7, True)
+    if "news_per_hour" in b:
+        new["news_per_hour"] = number(b, "news_per_hour", "시간당 자동 뉴스", 0, 60)
+        new["news_power"] = number(b, "news_power", "뉴스 영향 세기", 0, 500)
     for k, label in (("fee_rate", "매매 수수료"), ("lev_fee_rate", "레버리지 수수료"), ("tax_rate", "매도세")):
         if k in b:
             new[k] = number(b, k, label, 0, 10)
@@ -848,22 +888,30 @@ def a_settings():
 @admin_required("news")
 def a_news():
     b = body()
+    cat = choice(b, "category", "종류", ("NOTICE", "COMPANY", "SECTOR", "WORLD"))
     title, content = text(b, "title", "제목", 1, 80), text(b, "body", "내용", 0, 2000)
-    sid = number(b, "stock_id", "종목", 1, 10**9, True) if b.get("stock_id") else None
-    shock = number(b, "shock", "가격 충격", -90, 300) if b.get("shock") not in (None, "", 0) else 0
-    if shock and "stocks" not in perms_of(g.user):
-        raise Fail("가격을 움직이려면 종목 관리 권한이 필요합니다.")
+    sid = number(b, "stock_id", "종목", 1, 10**9, True) if cat == "COMPANY" else None
+    sector = text(b, "sector", "업종", 1, 20) if cat == "SECTOR" else ""
+    impact = number(b, "impact", "주가 영향", -90, 300) if cat != "NOTICE" and b.get("impact") not in (None, "") else 0
+    mode = choice(b, "mode", "반영 방식", ("now", "slow", "auto")) if b.get("mode") else "now"
+    if impact and "stocks" not in perms_of(g.user):
+        raise Fail("주가를 움직이려면 종목 관리 권한이 필요합니다.")
     with db.tx() as con:
         if sid:
             get_stock(con, sid)
-        if shock:
-            if not sid:
-                raise Fail("가격 충격을 줄 종목을 고르세요.")
-            st = base_stock(con, sid)
-            con.execute("UPDATE stocks SET pending=?, path=NULL WHERE id=?", (st["price"] * (1 + shock / 100), sid))
-        con.execute("INSERT INTO news(stock_id,title,body,popup,created) VALUES(?,?,?,?,?)",
-                    (sid, title, content, 1 if b.get("popup") else 0, time.time()))
-        audit(con, "뉴스 등록", title + (f" (가격 {shock:+g}%)" if shock else ""))
+        if impact:
+            hit = newsroom.targets(con, cat, sid, sector)
+            if not hit:
+                raise Fail("영향을 받을 주식이 없습니다. ETF와 레버리지 상품은 기초 종목을 고르세요.")
+            for st in hit:
+                if st["path"]:  # 회사 뉴스는 그린 차트보다 우선한다
+                    con.execute("UPDATE stocks SET path=NULL WHERE id=?", (st["id"],))
+                newsroom.push(con, st, impact, mode)
+        newsroom.publish(con, time.time(), cat, title, content, sid, sector, impact, 1 if b.get("popup") else 0)
+        if b.get("notify"):
+            db.broadcast(con, title, "공지" if cat == "NOTICE" else "새 뉴스", "#/news/" + (
+                "notice" if cat == "NOTICE" else ""))
+        audit(con, "뉴스 등록", title + (f" (주가 {impact:+g}%)" if impact else ""))
     return jsonify(ok=True)
 
 
@@ -949,7 +997,8 @@ def events():
     u, now = load_user(), time.time()
     uid, today = u["id"] if u else 0, engine.bucket(now, 86400)
     with db.ro() as con:
-        ev = rows(con.execute("SELECT * FROM events WHERE ends IS NULL OR ends>? ORDER BY id DESC", (now,)))
+        ev = rows(con.execute("""SELECT * FROM events WHERE ends IS NULL OR ends>?
+            ORDER BY starts>?, ends IS NULL, ends, id DESC""", (now, now)))
         for e in ev:
             e["claimed"] = bool(con.execute("SELECT 1 FROM claims WHERE event_id=? AND user_id=? AND day=?",
                                             (e["id"], uid, today if e["kind"] == "DAILY" else 0)).fetchone())
@@ -966,6 +1015,8 @@ def event_claim(eid):
         e = con.execute("SELECT * FROM events WHERE id=? AND (ends IS NULL OR ends>?)", (eid, now)).fetchone()
         if not e:
             raise Fail("끝난 이벤트입니다.")
+        if e["starts"] > now:
+            raise Fail("아직 시작하지 않은 이벤트입니다.")
         day = engine.bucket(now, 86400) if e["kind"] == "DAILY" else 0
         if not con.execute("INSERT OR IGNORE INTO claims VALUES(?,?,?)", (eid, g.user["id"], day)).rowcount:
             raise Fail("이미 받았습니다." + (" 내일 다시 받을 수 있어요." if day else ""))
@@ -1004,10 +1055,15 @@ def a_event():
     title, content = text(b, "title", "제목", 1, 60), text(b, "body", "내용", 0, 1000)
     kind = choice(b, "kind", "종류", ("ONCE", "DAILY"))
     reward = number(b, "reward", "보상", 1, 10**10, True)
-    ends = number(b, "ends", "종료 시각", time.time(), 10**11) if b.get("ends") else None
+    now = time.time()
+    starts = max(now, number(b, "starts", "시작 시각", 0, 10**11)) if b.get("starts") else now
+    ends = number(b, "ends", "종료 시각", 0, 10**11) if b.get("ends") else None
+    if ends and ends <= starts:
+        raise Fail("종료 시각은 시작 시각과 지금보다 뒤여야 합니다.")
     with db.tx() as con:
-        con.execute("INSERT INTO events(title,body,kind,reward,ends,created) VALUES(?,?,?,?,?,?)",
-                    (title, content, kind, reward, ends, time.time()))
+        con.execute("INSERT INTO events(title,body,kind,reward,starts,ends,popup,stage,created) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (title, content, kind, reward, starts, ends, 1 if b.get("popup") else 0,
+                     0 if b.get("notify") else 1, now))
         audit(con, "이벤트 등록", f"{title} · {reward:,}원")
     return jsonify(ok=True)
 
@@ -1035,8 +1091,10 @@ def a_contest():
         raise Fail("상금을 1~10등까지 입력하세요.")
     prizes = [number({"p": x}, "p", "상금", 0, 10**11, True) for x in p]
     with db.tx() as con:
-        con.execute("INSERT INTO contests(title,body,prizes,starts,ends,created) VALUES(?,?,?,?,?,?)",
-                    (title, content, json.dumps(prizes), max(starts, now), ends, now))
+        cid = con.execute("INSERT INTO contests(title,body,prizes,starts,ends,created) VALUES(?,?,?,?,?,?)",
+                          (title, content, json.dumps(prizes), max(starts, now), ends, now)).lastrowid
+        if b.get("notify"):
+            db.broadcast(con, f"새 투자 대회: {title}", f"1등 상금 {prizes[0]:,}원", f"#/contest/{cid}")
         audit(con, "대회 개최", title)
     return jsonify(ok=True)
 
@@ -1064,12 +1122,12 @@ def sw():
 
 # ---------- 시작 ----------
 SEED = [  # 모두 지어낸 회사
-    ("WHALE", "고래반도체", "반도체", 71400, 6, 5_000_000, 10, "심해에서도 끊기지 않는 메모리 칩을 만드는 가상의 회사."),
-    ("BOLT", "번개모빌리티", "자동차", 214500, 9, 1_200_000, 10, "전기 스쿠터와 배달 로봇을 만드는 가상의 회사."),
-    ("MOSS", "이끼바이오", "바이오", 38250, 16, 2_000_000, 5, "이끼에서 신약 물질을 찾는 가상의 회사."),
-    ("MOON", "달토끼게임즈", "게임", 52800, 12, 1_500_000, 5, "떡 만들기 게임으로 유명한 가상의 게임사."),
-    ("TIGER", "호랑이식품", "식품", 18900, 4, 3_000_000, 5, "곶감 간식을 전국에 파는 가상의 식품 회사."),
-    ("CLOUD", "구름항공", "항공", 9870, 8, 8_000_000, 5, "제주 노선만 운항하는 가상의 항공사."),
+    ("WHALE", "고래전자", "반도체", 71400, 6, 5_000_000, 10, "반도체를 만드는 회사"),
+    ("BOLT", "번개차", "자동차", 214500, 9, 1_200_000, 10, "전기차를 만드는 회사"),
+    ("MOSS", "이끼제약", "제약", 38250, 16, 2_000_000, 5, "약을 만드는 회사"),
+    ("RABBIT", "토끼게임", "게임", 52800, 12, 1_500_000, 5, "게임을 만드는 회사"),
+    ("TIGER", "호랑이식품", "식품", 18900, 4, 3_000_000, 5, "과자를 만드는 회사"),
+    ("CLOUD", "구름항공", "항공", 9870, 8, 8_000_000, 5, "비행기를 띄우는 회사"),
 ]
 
 
@@ -1077,18 +1135,19 @@ def seed(con):
     ids = [insert_stock(con, c, "STOCK", p, dict(name=n, sector=s, volatility=v, shares=sh, max_leverage=ml, descr=d))
            for c, n, s, p, v, sh, ml, d in SEED]
     etf = insert_stock(con, "MOCK6", "ETF", 10000, dict(
-        name="모의 대표 6 ETF", sector="지수", max_leverage=10, descr="대표 종목 6개를 나눠 담은 상품.",
+        name="대표 6 ETF", sector="지수", max_leverage=10, descr="주식 6개를 나눠 담은 상품",
         components=json.dumps([[i, w] for i, w in zip(ids, (30, 20, 15, 15, 10, 10))])))
-    for code, name, base, m in (("MOCK2X", "모의 대표 6 레버리지 2X", etf, 2), ("MOCKINV", "모의 대표 6 인버스", etf, -1),
-                                ("WHALE3X", "고래반도체 레버리지 3X", ids[0], 3)):
+    for code, name, base, m in (("MOCK2X", "대표 6 2배", etf, 2), ("MOCKINV", "대표 6 인버스", etf, -1),
+                                ("WHALE3X", "고래전자 3배", ids[0], 3)):
         insert_stock(con, code, "LEVERAGE", 10000, dict(
             name=name, sector="레버리지" if m > 0 else "인버스", components=json.dumps([[base, 100]]), multiplier=m,
-            descr=f"기초 종목 등락의 {m}배로 움직이는 상품. 오래 들고 있으면 기초 종목 수익률의 {m}배와 달라질 수 있습니다."))
+            descr=f"{'대표 6 ETF' if base == etf else '고래전자'}의 {m}배로 움직이는 상품. 오래 들고 있으면 정확히 {m}배가 아닐 수 있어요."))
     now = time.time()
     start = now - 12 * 3600
     con.execute("UPDATE stocks SET day=?", (engine.bucket(start, 86400),))
     for i in range(12 * 60):  # 차트가 비어 보이지 않게 12시간치를 미리 진행
         engine.step(con, start + i * 60, 60)
+        newsroom.advance(con, start + i * 60, 60)
 
 
 def setup():

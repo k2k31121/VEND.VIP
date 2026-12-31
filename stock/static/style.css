@@ -167,3 +167,4 @@ td.wrap{white-space:normal;min-width:200px}
  body>#toasts .toast{animation-name:pop}
 }
 @media(max-width:400px){.spark{display:none}}
+[hidden]{display:none!important}

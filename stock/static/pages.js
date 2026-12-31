@@ -11,7 +11,7 @@ const PAGES = {};
 // ---------- 홈 ----------
 let filter = "ALL", sortBy = "volume", query = "", sparks = {}, sparkAt = 0;
 PAGES.home = main => {
-  put(main, html`<div id="mine"></div><div class="two"><section class="card"><div class="head"><h2>실시간 종목</h2><span class="tag" id="state"></span></div>
+  put(main, html`<div id="mine"></div><div id="strip"></div><div class="two"><section class="card"><div class="head"><h2>실시간 종목</h2><span class="tag" id="state"></span></div>
     <input id="q" type="search" placeholder="종목 이름이나 코드 검색" aria-label="종목 검색" value="${query}">
     <div class="chips" style="margin:14px 0 8px" id="fl"></div><div class="list" id="stocks"></div></section>
     <div class="stack"><section class="card" id="movers"></section><section class="card" id="news"></section></div></div>`);
@@ -41,7 +41,8 @@ PAGES.home = main => {
       put("#state", new Raw(d.open ? "24시간 거래 중" : "점검 중")); list();
       const mv = [...d.stocks].sort((a, b) => Math.abs(b.rate) - Math.abs(a.rate)).slice(0, 5);
       put("#movers", html`<h2 style="margin-bottom:8px">오늘 많이 움직였어요</h2><div class="list">${mv.map((s, i) => html`<a class="item" href="#/s/${s.id}"><span class="rank">${i + 1}</span><span class="mid"><b>${s.name}</b></span><span class="num ${tone(s.rate)}">${rate(s.rate)}</span></a>`)}</div>`);
-      put("#news", html`<div class="head"><h2>뉴스</h2><a class="small" href="#/news">전체 보기</a></div>${d.news.length ? html`<div class="list">${d.news.map(x => html`<a class="item" href="#/news"><span class="mid"><b>${x.title}</b><small>${x.stock && x.stock + " · "}${ago(x.created)}</small></span></a>`)}</div>` : html`<p class="empty">아직 뉴스가 없어요.</p>`}`);
+      put("#news", html`<div class="head"><h2>뉴스</h2><a class="small" href="#/news">전체 보기</a></div>${d.news.length ? html`<div class="list">${d.news.map(x => html`<a class="item" href="${x.stock_id ? "#/s/" + x.stock_id : "#/news"}"><span class="mid"><b>${x.title}</b><small>${src(x)} · ${ago(x.created)} ${mood(x)}</small></span></a>`)}</div>` : html`<p class="empty">아직 뉴스가 없어요.</p>`}`);
+      put("#strip", d.notice || d.events.length ? html`<section class="card" style="padding-top:12px;padding-bottom:12px"><div class="list">${d.notice ? html`<a class="item" href="#/news/notice"><span class="tag blue">공지</span><span class="mid"><b>${d.notice.title}</b></span></a>` : ""}${d.events.map(e => html`<a class="item" href="#/events"><span class="tag red">이벤트</span><span class="mid"><b>${e.title}</b></span><small class="num">${e.ends ? left(e.ends - d.now) + " 남음" : "매일 열려요"}</small></a>`)}</div></section>` : html``);
       showNotice(d.popup);
     }
   };
@@ -51,8 +52,8 @@ function showNotice(p) {
   const today = new Date().toLocaleDateString("sv", TZ);
   if (!p || noticeOpen || $("dialog[open]") || localStorage.notice === `${p.id}:${today}` || sessionStorage.notice === String(p.id)) return;
   noticeOpen = true;
-  const d = popup(html`<span class="tag blue" style="justify-self:start">공지</span><h2>${p.title}</h2><p class="pre sub">${p.body}</p>
-    <div class="row-btn"><button class="btn gray" data-today>오늘 그만 보기</button><button class="btn" data-close>확인</button></div>`);
+  const d = popup(html`<span class="tag blue" style="justify-self:start">${p.type === "event" ? "이벤트" : "공지"}</span><h2>${p.title}</h2><p class="pre sub">${p.body}</p>
+    <div class="row-btn"><button class="btn gray" data-today>오늘 그만 보기</button>${p.type === "event" ? html`<a class="btn" href="#/events" data-close>보러 가기</a>` : html`<button class="btn" data-close>확인</button>`}</div>`);
   $("[data-today]", d).onclick = () => { localStorage.notice = `${p.id}:${today}`; d.close(); };
   d.addEventListener("close", () => { sessionStorage.notice = p.id; noticeOpen = false; });
 }
@@ -162,12 +163,14 @@ PAGES.s = (main, id) => {
       const mx = Math.max(1, ...d.book.SELL.map(x => x[1]), ...d.book.BUY.map(x => x[1]));
       const bk = (a, c) => a.map(([p, q]) => html`<div><i style="width:${q / mx * 100}%;background:var(--${c})"></i><span class="${c}">${won(p)}</span><span>${n(q)}주</span></div>`);
       put("#book", html`<h2 style="margin-bottom:12px">대기 중인 주문</h2>${d.book.SELL.length + d.book.BUY.length ? html`<div class="book">${bk([...d.book.SELL].reverse(), "down")}<div><b>지금 ${won(s.price)}</b></div>${bk(d.book.BUY, "up")}</div>` : html`<p class="sub">가격을 정해 놓고 기다리는 주문이 없어요.</p>`}`);
-      put("#snews", d.news.length ? html`<section class="card"><h2 style="margin-bottom:8px">관련 뉴스</h2><div class="list">${d.news.map(newsItem)}</div></section>` : html``);
+      put("#snews", d.news.length ? html`<section class="card"><h2 style="margin-bottom:8px">종목·시장 뉴스</h2><div class="list">${d.news.map(newsItem)}</div></section>` : html``);
       if (first) { first = false; form(); } else calc();
     }, leave() { ch.ro.disconnect(); document.body.classList.remove("stock", "ordering"); document.body.onclick = null; }
   };
 };
-const newsItem = x => html`<div class="item"><span class="mid"><b style="display:block">${x.title}</b>${x.body && html`<span class="sub pre">${x.body}</span>`}<small style="display:block">${x.stock && x.stock + " · "}${ago(x.created)}</small></span></div>`;
+const src = x => x.stock || { NOTICE: "공지", WORLD: "세계", SECTOR: x.sector + " 업종" }[x.category] || "뉴스";
+const mood = x => x.impact > 0 ? html`<span class="tag red">호재</span>` : x.impact < 0 ? html`<span class="tag blue">악재</span>` : "";
+const newsItem = x => html`<div class="item"><span class="mid"><b style="display:block">${x.title}</b>${x.body && html`<span class="sub pre">${x.body}</span>`}<small style="display:block">${x.stock ? html`<a href="#/s/${x.stock_id}"><u>${x.stock}</u></a>` : src(x)} · ${ago(x.created)} ${mood(x)}</small></span></div>`;
 const posList = a => a.length ? html`<h3 style="margin:18px 0 4px">레버리지</h3><div class="list">${a.map(p => html`<div class="item"><span class="mid"><b>${p.name} <span class="tag ${p.side === "LONG" ? "red" : "blue"}">${p.side === "LONG" ? "롱" : "숏"} ${p.leverage}배</span></b><small>${n(p.qty)}주 · 진입 ${won(p.entry)} · 청산 ${won(p.liq)}</small></span><span class="right num"><b class="${tone(p.pnl)}">${sign(p.pnl)}원</b><small>${rate(p.pnl / p.margin * 100)}</small></span><button class="btn gray s" data-closepos="${p.id}">정리</button></div>`)}</div>` : "";
 const orderList = a => a.length ? html`<h3 style="margin:18px 0 4px">기다리는 주문</h3><div class="list">${a.map(x => html`<div class="item"><span class="mid"><b>${x.name} ${n(x.qty)}주</b><small><span class="${x.side === "BUY" ? "up" : "down"}">${x.side === "BUY" ? "구매" : "판매"}</span> · 1주에 ${won(x.limit_price)}</small></span><button class="btn gray s" data-cancel="${x.id}">취소</button></div>`)}</div>` : "";
 
@@ -232,7 +235,7 @@ const phase = (c, now) => c.status === "DONE" || now >= c.ends ? ["종료", ""] 
 PAGES.events = main => ({
   every: 10000, async load() {
     const d = await api("events");
-    put(main, html`<div class="pad"><h1>이벤트와 대회</h1></div><section class="card"><h2 style="margin-bottom:8px">받을 수 있는 혜택</h2>${d.events.length ? html`<div class="list">${d.events.map(e => html`<div class="item"><span class="mid"><b>${e.title}</b><small class="pre">${e.body && e.body + "\n"}${e.kind === "DAILY" ? "매일" : "한 번"} ${won(e.reward)}${e.ends ? ` · ${left(e.ends - d.now)} 남음` : ""}</small></span><button class="btn s" data-claim="${e.id}" ${e.claimed ? new Raw("disabled") : ""}>${e.claimed ? "받았어요" : "받기"}</button></div>`)}</div>` : html`<p class="empty">진행 중인 이벤트가 없어요.</p>`}</section>
+    put(main, html`<div class="pad"><h1>이벤트와 대회</h1></div><section class="card"><h2 style="margin-bottom:8px">받을 수 있는 혜택</h2>${d.events.length ? html`<div class="list">${d.events.map(e => html`<div class="item"><span class="mid"><b>${e.title}</b><small class="pre">${e.body && e.body + "\n"}${e.kind === "DAILY" ? "매일" : "한 번"} ${won(e.reward)}${e.starts > d.now ? ` · ${when(e.starts)} 시작` : e.ends ? ` · ${left(e.ends - d.now)} 남음` : ""}</small></span><button class="btn s" data-claim="${e.id}" ${e.claimed || e.starts > d.now ? new Raw("disabled") : ""}>${e.claimed ? "받았어요" : e.starts > d.now ? "곧 시작" : "받기"}</button></div>`)}</div>` : html`<p class="empty">진행 중인 이벤트가 없어요.</p>`}</section>
       <section class="card"><h2 style="margin-bottom:8px">투자 대회</h2>${d.contests.length ? html`<div class="list">${d.contests.map(c => { const [l, t] = phase(c, d.now); return html`<a class="item" href="#/contest/${c.id}"><span class="mid"><b>${c.title}</b><small>${l === "종료" ? when(c.ends) + " 종료" : l === "시작 전" ? when(c.starts) + " 시작" : left(c.ends - d.now) + " 남음"} · ${n(c.count)}명 · 1등 ${short(c.prizes[0])}</small></span>${c.joined && html`<span class="tag">참가</span>`}<span class="tag ${t}">${l}</span></a>`; })}</div>` : html`<p class="empty">아직 열린 대회가 없어요.</p>`}</section>`);
   }
 });
@@ -248,9 +251,10 @@ PAGES.contest = (main, id) => ({
 });
 
 // ---------- 뉴스·알림·프로필 ----------
-PAGES.news = main => ({ every: 15000, async load() {
-  const a = await api("news");
-  put(main, html`<div class="pad"><h1>뉴스</h1></div><section class="card">${a.length ? html`<div class="list">${a.map(newsItem)}</div>` : html`<p class="empty">아직 뉴스가 없어요.</p>`}</section>`);
+const NEWS_TABS = { "": "전체", notice: "공지", company: "기업", world: "세계·업종" };
+PAGES.news = (main, cat = "") => ({ every: 15000, async load() {
+  const a = await api("news?cat=" + encodeURIComponent(cat));
+  put(main, html`<div class="pad"><h1>뉴스</h1></div><section class="card"><div class="chips" style="margin-bottom:10px">${Object.entries(NEWS_TABS).map(([k, l]) => html`<a href="#/news/${k}" class="${k === cat ? "on" : ""}">${l}</a>`)}</div>${a.length ? html`<div class="list">${a.map(newsItem)}</div>` : html`<p class="empty">아직 뉴스가 없어요.</p>`}</section>`);
 } });
 PAGES.notifs = main => ({ every: 5000, async load() {
   const a = await api("notifs");
@@ -259,7 +263,7 @@ PAGES.notifs = main => ({ every: 5000, async load() {
 } });
 PAGES.profile = main => {
   put(main, html`<div class="pad"><h1>${ME.name}</h1><p class="sub">${ME.email} · ${ME.account}</p></div>
-    <section class="card"><form novalidate id="pf">${field({ k: "name", label: "닉네임", value: ME.name, hint: "2~12자. 이체와 랭킹에 보여요." })}${field({ k: "hide_rank", type: "toggle", label: "랭킹에서 이름 숨기기", hint: "'익명'으로 보여요", value: ME.hide_rank })}<p class="err" role="alert"></p><button class="btn" type="submit">저장</button></form></section>
+    <section class="card"><form novalidate id="pf">${field({ k: "name", label: "닉네임", value: ME.name, hint: "2~12자. 이체와 랭킹에 보여요." })}${field({ k: "hide_rank", type: "toggle", label: "랭킹에서 이름 숨기기", hint: "'익명'으로 보여요", value: ME.hide_rank })}${field({ k: "news_alert", type: "toggle", label: "보유 종목 뉴스 알림", hint: "내가 가진 주식에 뉴스가 나오면 알려드려요", value: ME.news_alert })}<p class="err" role="alert"></p><button class="btn" type="submit">저장</button></form></section>
     <section class="card"><h2 style="margin-bottom:14px">비밀번호 바꾸기</h2><form novalidate id="pw">${field({ k: "old", label: "현재 비밀번호", type: "password", auto: "current-password" })}${field({ k: "new", label: "새 비밀번호", type: "password", auto: "new-password", hint: "8자 이상" })}<p class="err" role="alert"></p><button class="btn gray" type="submit">바꾸기</button></form></section>
     <button class="btn gray" id="out" style="justify-self:center;background:none;color:var(--sub)">로그아웃</button>`);
   onSubmit($("#pf"), async v => { await api("profile", v); await loadMe(); shell(); toast("저장했어요"); });

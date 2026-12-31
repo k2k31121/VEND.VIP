@@ -8,6 +8,7 @@ import time
 
 import db
 import contest
+import newsroom
 import trade
 
 TICK = 2.0
@@ -45,7 +46,7 @@ def step(con, now, dt):
         old = p = st["price"]
         new_day = st["day"] != day
         prev = old if new_day else st["prev_close"]
-        path, pos = st["path"], st["path_pos"]
+        path, pos, left = st["path"], st["path_pos"], st["news_left"]
         if st["kind"] == "STOCK":
             if st["pending"] is not None:
                 p = st["pending"]
@@ -59,6 +60,9 @@ def step(con, now, dt):
                     f = dt / 86400
                     vol = st["volatility"] / 100
                     p *= math.exp((st["drift"] / 100 - vol * vol / 2) * f + vol * math.sqrt(f) * random.gauss(0, 1))
+                    if left:
+                        part, left = newsroom.settle(left, dt)
+                        p *= math.exp(part)
             lo, hi = limits(st, prev)
             p = min(max(p, lo), hi)
         else:
@@ -66,10 +70,10 @@ def step(con, now, dt):
             p = min(max(p * (1 + st["multiplier"] * ret), 1.0), MAX_PRICE)
         ratio[st["id"]] = p / old
         con.execute("""UPDATE stocks SET price=?, prev_close=?, day=?, day_open=?, day_high=?, day_low=?, day_volume=?,
-            pending=NULL, path=?, path_pos=? WHERE id=?""",
+            pending=NULL, path=?, path_pos=?, news_left=? WHERE id=?""",
                     (p, prev, day, old if new_day else st["day_open"],
                      max(p, old if new_day else st["day_high"]), min(p, old if new_day else st["day_low"]),
-                     0 if new_day else st["day_volume"], path, pos, st["id"]))
+                     0 if new_day else st["day_volume"], path, pos, left, st["id"]))
         if is_open or p != old:
             for tf in TFS:
                 con.execute("""INSERT INTO candles(stock_id,tf,t,o,h,l,c) VALUES(?,?,?,?,?,?,?)
@@ -85,6 +89,7 @@ def step(con, now, dt):
 def prune(con, now):
     con.execute("DELETE FROM candles WHERE tf=60 AND t<?", (now - 3 * 86400,))
     con.execute("DELETE FROM candles WHERE tf=300 AND t<?", (now - 14 * 86400,))
+    con.execute("DELETE FROM news WHERE auto=1 AND created<?", (now - 14 * 86400,))
     con.execute("DELETE FROM notifs WHERE created<?", (now - 30 * 86400,))
 
 
@@ -97,6 +102,8 @@ def run():
             with db.tx() as con:
                 step(con, now, min(now - last, 60))
                 contest.advance(con, now)
+                contest.announce(con, now)
+                newsroom.advance(con, now, min(now - last, 60))
                 if now - last_prune > 3600:
                     prune(con, now)
                     last_prune = now

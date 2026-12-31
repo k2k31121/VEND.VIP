@@ -100,6 +100,8 @@ DEFAULTS = {
     "fee_rate": "0.015",      # 매매 수수료 %
     "lev_fee_rate": "0.05",   # 레버리지 거래 수수료 %
     "transfer_fee": "0",      # 이체 수수료 (원)
+    "news_per_hour": "4",     # 자동 뉴스 평균 개수 (0이면 끔)
+    "news_power": "100",      # 자동 뉴스의 주가 영향 세기 %
     "tax_rate": "0.18",       # 주식 매도세 % (ETF·레버리지 상품 제외)
 }
 
@@ -137,10 +139,35 @@ def ro():
         con.close()
 
 
+# 나중에 추가된 열. 예전 데이터베이스에도 붙인다.
+COLUMNS = [
+    ("users", "news_alert", "INTEGER NOT NULL DEFAULT 1"),
+    ("stocks", "auto_news", "INTEGER NOT NULL DEFAULT 1"),
+    ("stocks", "news_left", "REAL NOT NULL DEFAULT 0"),      # 아직 반영되지 않은 뉴스 영향 (로그 수익률)
+    ("news", "category", "TEXT NOT NULL DEFAULT 'COMPANY'"),  # NOTICE / COMPANY / SECTOR / WORLD
+    ("news", "sector", "TEXT NOT NULL DEFAULT ''"),
+    ("news", "impact", "REAL NOT NULL DEFAULT 0"),
+    ("news", "auto", "INTEGER NOT NULL DEFAULT 0"),
+    ("events", "starts", "REAL NOT NULL DEFAULT 0"),
+    ("events", "popup", "INTEGER NOT NULL DEFAULT 0"),
+    ("events", "stage", "INTEGER NOT NULL DEFAULT 1"),        # 0 시작 알림 전 / 1 시작 / 2 마감 알림 보냄
+    ("contests", "started", "INTEGER NOT NULL DEFAULT 0"),
+]
+
+
+def migrate(con):
+    for table, col, spec in COLUMNS:
+        if col not in [r["name"] for r in con.execute(f"PRAGMA table_info({table})")]:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {spec}")
+            if (table, col) == ("news", "category"):
+                con.execute("UPDATE news SET category='NOTICE' WHERE stock_id IS NULL")
+
+
 def init():
     con = connect()
     con.execute("PRAGMA journal_mode=WAL")
     con.executescript(SCHEMA)
+    migrate(con)
     con.executemany("INSERT OR IGNORE INTO settings VALUES(?,?)", DEFAULTS.items())
     con.close()
 
@@ -160,6 +187,12 @@ NOTIFY = {  # 거래내역 종류 -> (알림 제목, 이동할 화면)
 def notify(con, uid, title, body="", link=""):
     con.execute("INSERT INTO notifs(user_id,title,body,link,created) VALUES(?,?,?,?,?)",
                 (uid, title, body, link, time.time()))
+
+
+def broadcast(con, title, body="", link="", where="1", args=()):
+    """모든 정상 유저에게 알림. where로 대상을 좁힐 수 있다."""
+    con.execute(f"""INSERT INTO notifs(user_id,title,body,link,created)
+        SELECT id,?,?,?,? FROM users WHERE status='active' AND {where}""", (title, body, link, time.time(), *args))
 
 
 def move_cash(con, uid, amount, type_, memo=""):

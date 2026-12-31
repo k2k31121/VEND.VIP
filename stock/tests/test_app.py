@@ -171,7 +171,7 @@ def test_drawn_path_and_limits(owner, user):
     assert price(user, sid) == 900
     lim = new_stock(owner, limit_pct=30)
     owner.post(f"/api/admin/stocks/{lim}/price", ok=False, price=1400)
-    owner.post("/api/admin/news", title="급등", body="", stock_id=lim, shock=50)
+    owner.post("/api/admin/news", title="급등", category="COMPANY", stock_id=lim, impact=50, mode="now")
     tick()
     assert price(user, lim) == 1300
 
@@ -314,3 +314,70 @@ def test_notifications_and_price_alert(owner, user, user2):
     assert len(ns) == 1 and "1,100원 도달" in ns[0]["title"]
     user.post("/api/notifs/seen")
     assert user.get("/api/notifs")[0]["seen"] == 1
+
+
+def test_news_scopes_move_prices(owner, user, user2):
+    a, b = new_stock(owner, sector="가업종"), new_stock(owner, sector="나업종")
+    x2 = new_stock(owner, 10000, kind="LEVERAGE", multiplier=2, components=[{"id": a}])
+    user.post("/api/orders", stock_id=a, side="BUY", type="MARKET", qty=1)
+    news = lambda ok=True, **k: owner.post("/api/admin/news", ok=ok, title="뉴스", mode="now", **k)
+    news(category="SECTOR", sector="가업종", impact=10)
+    tick()
+    assert [price(user, i) for i in (a, b, x2)] == [1100, 1000, 12000]
+    news(category="WORLD", impact=-10, notify=True)
+    tick()
+    assert [price(user, i) for i in (a, b)] == [990, 900]
+    assert user2.get("/api/notifs")[0]["body"] == "새 뉴스"
+    news(category="COMPANY", stock_id=a)
+    assert user.get("/api/notifs")[0]["body"] == "보유 종목 뉴스"
+    news(ok=False, category="COMPANY", stock_id=x2, impact=5)
+    got = user.get("/api/news")[1]
+    assert got["impact"] == -1  # 정확한 수치는 유저에게 보내지 않는다
+    assert any(n["stock_id"] == a for n in user.get(f"/api/stocks/{x2}")["news"])
+
+
+def test_slow_news_settles_to_full_impact(owner, user):
+    sid = new_stock(owner)
+    owner.post("/api/admin/news", title="천천히", category="COMPANY", stock_id=sid, impact=20, mode="slow")
+    tick(60)
+    assert 1000 < price(user, sid) < 1060
+    for _ in range(60):
+        tick(60)
+    assert price(user, sid) == 1200
+
+
+def test_auto_news_moves_price_in_its_direction():
+    import newsroom
+    for pct in (8, -8):
+        for _ in range(500):
+            assert 0.49 < sum(newsroom.react(pct)) / pct < 1.31
+    with db.tx() as con:
+        before = con.execute("SELECT COUNT(*) FROM news").fetchone()[0]
+        for i in range(30):
+            newsroom.make(con, time.time(), 1)
+        assert con.execute("SELECT COUNT(*) FROM news").fetchone()[0] > before + 20
+        con.execute("UPDATE stocks SET pending=NULL, news_left=0")
+
+
+def test_period_event_notifies_and_opens(owner, user):
+    now = time.time()
+    owner.post("/api/admin/events", title="연말", kind="ONCE", reward=100, starts=now + 100, ends=now + 20000, notify=True)
+    e = next(e for e in user.get("/api/events")["events"] if e["title"] == "연말")
+    user.post(f"/api/events/{e['id']}/claim", ok=False)
+    titles = lambda: [x["title"] for x in user.get("/api/notifs")]
+    for t, want in ((now, 0), (now + 101, 1), (now + 102, 1), (now + 17000, 2), (now + 17001, 2)):
+        with db.tx() as con:
+            contest.announce(con, t)
+        assert len([x for x in titles() if "연말" in x]) == want
+    owner.post("/api/admin/events", ok=False, title="x", kind="ONCE", reward=1, starts=now + 50, ends=now + 10)
+
+
+def test_migrates_old_database():
+    import sqlite3
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.executescript(db.SCHEMA)
+    con.execute("INSERT INTO news(title,created) VALUES('옛 공지',1)")
+    db.migrate(con)
+    db.migrate(con)
+    assert con.execute("SELECT category FROM news").fetchone()[0] == "NOTICE"

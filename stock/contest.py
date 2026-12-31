@@ -94,6 +94,10 @@ def advance(con, now):
     for c in con.execute("SELECT * FROM contests WHERE status='OPEN' AND starts<=?", (now,)).fetchall():
         for e in con.execute("SELECT user_id FROM entries WHERE contest_id=? AND base IS NULL", (c["id"],)).fetchall():
             set_base(con, c["id"], e["user_id"])
+        if not c["started"]:
+            con.execute("UPDATE contests SET started=1 WHERE id=?", (c["id"],))
+            db.broadcast(con, f"{c['title']} 시작!", "지금부터의 수익률로 겨뤄요", f"#/contest/{c['id']}",
+                         "id IN (SELECT user_id FROM entries WHERE contest_id=?)", (c["id"],))
         if now < c["ends"]:
             continue
         prizes = json.loads(c["prizes"])
@@ -101,9 +105,25 @@ def advance(con, now):
             prize = prizes[e["rank"] - 1] if e["rank"] <= len(prizes) else 0
             con.execute("UPDATE entries SET rate=?, rank=?, prize=? WHERE contest_id=? AND user_id=?",
                         (e["rate"], e["rank"], prize, c["id"], e["user_id"]))
+            db.notify(con, e["user_id"], f"{c['title']} 결과: {e['rank']}등", f"수익률 {e['rate']:+.2f}%",
+                      f"#/contest/{c['id']}")
             if prize:
                 db.move_cash(con, e["user_id"], prize, "대회 상금", f"{c['title']} {e['rank']}등")
         con.execute("UPDATE contests SET status='DONE' WHERE id=?", (c["id"],))
+
+
+def announce(con, now):
+    """기간 이벤트의 시작 알림과 마감 1시간 전 알림."""
+    for e in con.execute("SELECT * FROM events WHERE stage=0 AND starts<=? AND (ends IS NULL OR ends>?)",
+                         (now, now)).fetchall():
+        con.execute("UPDATE events SET stage=1 WHERE id=?", (e["id"],))
+        db.broadcast(con, f"이벤트 시작: {e['title']}", f"{e['reward']:,}원을 받아 가세요", "#/events")
+    for e in con.execute("SELECT * FROM events WHERE stage=1 AND ends>? AND ends<=? AND ends-max(starts,created)>10800",
+                         (now, now + 3600)).fetchall():
+        con.execute("UPDATE events SET stage=2 WHERE id=?", (e["id"],))
+        db.broadcast(con, f"곧 끝나요: {e['title']}", "마감까지 1시간도 안 남았어요", "#/events",
+                     "id NOT IN (SELECT user_id FROM claims WHERE event_id=? AND day IN (0,?))",
+                     (e["id"], int((now + 32400) // 86400 * 86400 - 32400)))
 
 
 def summary(con, c, uid):

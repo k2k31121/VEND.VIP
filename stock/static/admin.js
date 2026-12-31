@@ -61,7 +61,7 @@ A.stocks = box => {
   const url = (s, p) => `admin/stocks/${s.id}/${p}`;
   const common = s => [{ k: "name", label: "종목 이름", value: s.name }, { k: "sector", label: "업종", value: s.sector }, { k: "descr", label: "설명", type: "textarea", value: s.descr },
     html`<div class="two-f">${field({ k: "shares", label: "발행 주식 수", type: "money", value: s.shares ?? 1000000, hint: "시가총액 계산용" })}${field({ k: "max_leverage", label: "레버리지 한도(배)", type: "number", value: s.max_leverage ?? 5, hint: "1이면 레버리지 거래 불가" })}</div>`];
-  const move = s => [html`<div class="two-f">${field({ k: "volatility", label: "하루 변동성 %", type: "number", value: s.volatility ?? 5, hint: "클수록 크게 출렁여요" })}${field({ k: "drift", label: "하루 추세 %", type: "number", value: s.drift ?? 0, hint: "+면 오르고 -면 내리는 경향" })}</div>`, { k: "limit_pct", label: "하루 상하한가 %", type: "number", value: s.limit_pct ?? 30, hint: "0이면 제한 없음" }];
+  const move = s => [html`<div class="two-f">${field({ k: "volatility", label: "하루 변동성 %", type: "number", value: s.volatility ?? 5, hint: "클수록 크게 출렁여요" })}${field({ k: "drift", label: "하루 추세 %", type: "number", value: s.drift ?? 0, hint: "+면 오르고 -면 내리는 경향" })}</div>`, { k: "limit_pct", label: "하루 상하한가 %", type: "number", value: s.limit_pct ?? 30, hint: "0이면 제한 없음" }, { k: "auto_news", label: "자동 뉴스 대상", type: "toggle", value: s.auto_news ?? 1, hint: "끄면 자동 회사·세계 뉴스에 움직이지 않아요" }];
   const lev = (s, all) => [html`<div class="two-f">${field({ k: "base", label: "따라갈 종목", type: "select", value: s.components?.[0]?.[0], options: all.map(x => [x.id, x.name]) })}${field({ k: "multiplier", label: "배율", type: "select", value: s.multiplier ?? 2, options: [[2, "2배"], [3, "3배"], [5, "5배"], [-1, "인버스 1배"], [-2, "인버스 2배"], [-3, "인버스 3배"]] })}</div>`];
   const etf = (s, all) => { const w = Object.fromEntries(s.components || []); return [html`<div><label class="f">담을 종목과 비중 (합계 <b data-sum>0</b>%)</label><div style="display:grid;gap:8px;margin-top:8px">${all.map(x => html`<label style="display:grid;grid-template-columns:1fr 110px;align-items:center;gap:10px"><span>${x.name}</span><input data-w="${x.id}" inputmode="decimal" placeholder="0" value="${w[x.id]}" aria-label="${x.name} 비중"></label>`)}</div></div>`]; };
   const sum = d => { const f = () => { const e = $("[data-sum]", d); if (e) e.textContent = +[...d.querySelectorAll("[data-w]")].reduce((a, i) => a + (+i.value || 0), 0).toFixed(2); }; d.addEventListener("input", f); f(); };
@@ -114,32 +114,42 @@ A.events = box => {
   const local = d => new Date(d - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16), sec = v => v ? new Date(v).getTime() / 1000 : null;
   box.onclick = async e => {
     const b = e.target.closest("[data-e]"); if (!b) return; const k = b.dataset.e, id = b.dataset.id;
-    if (k === "event") formPopup("이벤트 만들기", [{ k: "title", label: "제목" }, { k: "body", label: "설명 (선택)", type: "textarea" }, { k: "kind", label: "받는 방식", type: "select", options: [["ONCE", "한 번만 받기"], ["DAILY", "매일 받기 (출석)"]] }, { k: "reward", label: "보상 금액", type: "money", ph: "0" }, { k: "ends", label: "종료 시각 (선택)", type: "datetime-local" }], "올리기", async v => { await api("admin/events", { ...v, ends: sec(v.ends) }); toast("이벤트를 올렸어요"); });
-    if (k === "contest") formPopup("대회 열기", [{ k: "title", label: "대회 이름" }, { k: "body", label: "설명 (선택)", type: "textarea" }, html`<div class="two-f">${field({ k: "starts", label: "시작", type: "datetime-local", value: local(Date.now()) })}${field({ k: "ends", label: "종료", type: "datetime-local", value: local(Date.now() + 7 * 864e5) })}</div>`, { k: "p1", label: "1등 상금", type: "money", value: 1000000 }, html`<div class="two-f">${field({ k: "p2", label: "2등 상금", type: "money", value: 500000 })}${field({ k: "p3", label: "3등 상금", type: "money", value: 300000 })}</div>`], "대회 열기", async v => { await api("admin/contests", { title: v.title, body: v.body, starts: sec(v.starts), ends: sec(v.ends), prizes: [v.p1 || 0, v.p2 || 0, v.p3 || 0] }); toast("대회를 열었어요"); });
+    if (k === "event") formPopup("이벤트 만들기", [{ k: "title", label: "제목" }, { k: "body", label: "설명 (선택)", type: "textarea" }, { k: "kind", label: "받는 방식", type: "select", options: [["ONCE", "한 번만 받기"], ["DAILY", "매일 받기 (출석)"]] }, { k: "reward", label: "보상 금액", type: "money", ph: "0" }, html`<div class="two-f">${field({ k: "starts", label: "시작 (비우면 지금)", type: "datetime-local" })}${field({ k: "ends", label: "종료 (비우면 계속)", type: "datetime-local" })}</div>`, { k: "notify", label: "모두에게 알림", type: "toggle", value: 1, hint: "시작할 때와 끝나기 1시간 전에 알려요" }, { k: "popup", label: "홈에서 팝업으로 띄우기", type: "toggle", hint: "이벤트 기간 동안만 떠요" }], "올리기", async v => { await api("admin/events", { ...v, starts: sec(v.starts), ends: sec(v.ends) }); toast("이벤트를 올렸어요"); });
+    if (k === "contest") formPopup("대회 열기", [{ k: "title", label: "대회 이름" }, { k: "body", label: "설명 (선택)", type: "textarea" }, html`<div class="two-f">${field({ k: "starts", label: "시작", type: "datetime-local", value: local(Date.now()) })}${field({ k: "ends", label: "종료", type: "datetime-local", value: local(Date.now() + 7 * 864e5) })}</div>`, { k: "p1", label: "1등 상금", type: "money", value: 1000000 }, html`<div class="two-f">${field({ k: "p2", label: "2등 상금", type: "money", value: 500000 })}${field({ k: "p3", label: "3등 상금", type: "money", value: 300000 })}</div>`, { k: "notify", label: "모두에게 알림", type: "toggle", value: 1 }], "대회 열기", async v => { await api("admin/contests", { title: v.title, body: v.body, notify: v.notify, starts: sec(v.starts), ends: sec(v.ends), prizes: [v.p1 || 0, v.p2 || 0, v.p3 || 0] }); toast("대회를 열었어요"); });
     if (k === "end" && await ask("이벤트를 끝낼까요?", "더 이상 보상을 받을 수 없어요.", "끝내기", true)) tryDo(() => api(`admin/events/${id}/end`, {}), "끝냈어요");
     if (k === "cancel" && await ask("대회를 취소할까요?", "상금을 주지 않고 목록에서 사라져요. 되돌릴 수 없어요.", "대회 취소", true)) tryDo(() => api(`admin/contests/${id}/cancel`, {}), "취소했어요");
   };
   return { every: 8000, async load() {
     const d = await api("events");
-    put(box, html`<section class="card"><div class="head"><h2>이벤트</h2><button class="btn s" data-e="event">만들기</button></div><div class="list">${d.events.map(e => html`<div class="item"><span class="mid"><b>${e.title}</b><small>${e.kind === "DAILY" ? "매일" : "한 번"} ${won(e.reward)}${e.ends ? ` · ${when(e.ends)}까지` : ""}</small></span><button class="btn gray s" data-e="end" data-id="${e.id}">끝내기</button></div>`)}</div></section>
+    put(box, html`<section class="card"><div class="head"><h2>이벤트</h2><button class="btn s" data-e="event">만들기</button></div><div class="list">${d.events.map(e => html`<div class="item"><span class="mid"><b>${e.title}</b><small>${e.kind === "DAILY" ? "매일" : "한 번"} ${won(e.reward)}${e.starts > d.now ? ` · ${when(e.starts)}부터` : ""}${e.ends ? ` · ${when(e.ends)}까지` : ""}</small></span><button class="btn gray s" data-e="end" data-id="${e.id}">끝내기</button></div>`)}</div></section>
       <section class="card"><div class="head"><h2>투자 대회</h2><button class="btn s" data-e="contest">열기</button></div><div class="list">${d.contests.map(c => html`<div class="item"><a class="mid" href="#/contest/${c.id}"><b>${c.title}</b><small>${when(c.starts)} ~ ${when(c.ends)} · ${n(c.count)}명</small></a><span class="tag">${phase(c, d.now)[0]}</span>${c.status === "OPEN" && html`<button class="btn gray s" data-e="cancel" data-id="${c.id}">취소</button>`}</div>`)}</div>${d.contests.length ? "" : html`<p class="empty">열린 대회가 없어요.</p>`}</section>`);
   } };
 };
 
 // ---------- 뉴스 ----------
 A.news = box => {
+  let cat = "";
+  const write = async () => {
+    const st = (await api("market")).stocks.filter(s => s.kind === "STOCK"), sectors = [...new Set(st.map(s => s.sector).filter(Boolean))];
+    const d = formPopup("뉴스·공지 쓰기", [
+      { k: "category", label: "종류", type: "select", options: [["COMPANY", "회사 뉴스"], ["SECTOR", "업종 뉴스"], ["WORLD", "세계 뉴스 (모든 주식)"], ["NOTICE", "공지"]] },
+      html`<div data-for="COMPANY">${field({ k: "stock_id", label: "종목", type: "select", options: st.map(s => [s.id, s.name]) })}</div><div data-for="SECTOR">${field({ k: "sector", label: "업종", type: "select", options: sectors.map(s => [s, s]) })}</div>`,
+      { k: "title", label: "제목" }, { k: "body", label: "내용 (선택)", type: "textarea" },
+      ...(can("stocks") ? [html`<div data-for="COMPANY SECTOR WORLD">${field({ k: "impact", label: "주가 영향 %", type: "number", ph: "0", hint: "좋은 소식은 10, 나쁜 소식은 -10처럼 입력하세요" })}</div>`] : []),
+      { k: "notify", label: "모두에게 알림 보내기", type: "toggle" }, { k: "popup", label: "홈에서 팝업으로 띄우기", type: "toggle" }],
+      "올리기", async v => { await api("admin/news", v); toast("올렸어요"); });
+    const show = () => d.querySelectorAll("[data-for]").forEach(e => { e.hidden = !e.dataset.for.split(" ").includes($("[name=category]", d).value); });
+    $("[name=category]", d).onchange = show; show();
+  };
   box.onclick = async e => {
-    if (e.target.closest("[data-new]")) {
-      const st = (await api("market")).stocks;
-      formPopup("뉴스·공지 쓰기", [{ k: "title", label: "제목" }, { k: "body", label: "내용", type: "textarea" }, { k: "stock_id", label: "관련 종목", type: "select", options: [["", "없음"], ...st.map(s => [s.id, s.name])] },
-        ...(can("stocks") ? [{ k: "shock", label: "가격 바로 움직이기 % (선택)", type: "number", ph: "0", hint: "예: 호재 15, 악재 -20. 주식 종목만 가능해요" }] : []), { k: "popup", label: "홈에서 팝업으로 띄우기", type: "toggle" }], "올리기", async v => { await api("admin/news", v); toast("올렸어요"); });
-    }
+    if (e.target.closest("[data-new]")) write();
+    const c = e.target.closest("[data-cat]"); if (c) { cat = c.dataset.cat; refresh(); }
     const x = e.target.closest("[data-del]");
-    if (x && await ask("이 글을 지울까요?", "되돌릴 수 없어요.", "지우기", true)) tryDo(() => api(`admin/news/${x.dataset.del}/delete`, {}), "지웠어요");
+    if (x && await ask("이 글을 지울까요?", "이미 움직인 주가는 돌아오지 않아요.", "지우기", true)) tryDo(() => api(`admin/news/${x.dataset.del}/delete`, {}), "지웠어요");
   };
   return { every: 10000, async load() {
-    const a = await api("news");
-    put(box, html`<section class="card"><div class="head"><h2>뉴스·공지</h2><button class="btn s" data-new>쓰기</button></div>${a.length ? html`<div class="list">${a.map(x => html`<div class="item"><span class="mid"><b>${x.title}</b><small>${x.stock && x.stock + " · "}${ago(x.created)}</small></span>${x.popup ? html`<span class="tag blue">팝업</span>` : ""}<button class="btn gray s" data-del="${x.id}">지우기</button></div>`)}</div>` : html`<p class="empty">아직 쓴 글이 없어요.</p>`}</section>`);
+    const a = await api("news?cat=" + cat);
+    put(box, html`<section class="card"><div class="head"><h2>뉴스·공지</h2><button class="btn s" data-new>쓰기</button></div><div class="chips" style="margin-bottom:8px">${Object.entries(NEWS_TABS).map(([k, l]) => html`<button data-cat="${k}" class="${k === cat ? "on" : ""}">${l}</button>`)}</div>${a.length ? html`<div class="list">${a.map(x => html`<div class="item"><span class="mid"><b>${x.title}</b><small>${src(x)} · ${ago(x.created)} ${mood(x)} ${x.auto ? html`<span class="tag">자동</span>` : ""} ${x.popup ? html`<span class="tag blue">팝업</span>` : ""}</small></span><button class="btn gray s" data-del="${x.id}">지우기</button></div>`)}</div>` : html`<p class="empty">아직 글이 없어요.</p>`}</section>`);
   } };
 };
 
@@ -151,6 +161,7 @@ A.settings = box => ({ async load() {
     ${field({ k: "signup_bonus", label: "가입 지원금", type: "money", value: +s.signup_bonus })}
     <div class="two-f">${field({ k: "fee_rate", label: "매매 수수료 %", type: "number", value: s.fee_rate })}${field({ k: "lev_fee_rate", label: "레버리지 수수료 %", type: "number", value: s.lev_fee_rate })}</div>
     <div class="two-f">${field({ k: "tax_rate", label: "주식 매도세 %", type: "number", value: s.tax_rate })}${field({ k: "transfer_fee", label: "이체 수수료 (원)", type: "money", value: +s.transfer_fee })}</div>
+    <div class="two-f">${field({ k: "news_per_hour", label: "자동 뉴스 (시간당 개수)", type: "number", value: s.news_per_hour, hint: "평균값. 0이면 꺼져요" })}${field({ k: "news_power", label: "뉴스 영향 세기 %", type: "number", value: s.news_power, hint: "100이 보통, 0이면 영향 없음" })}</div>
     <p class="err" role="alert"></p><button class="btn" type="submit">저장</button></form></section>`);
   onSubmit($("form", box), async v => { await api("admin/settings", v); toast("저장했어요"); });
 } });
