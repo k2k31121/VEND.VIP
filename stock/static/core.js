@@ -29,11 +29,20 @@ const HUES = ["#3f6fd8", "#c2573f", "#2e8a6b", "#8a5cc4", "#b07818", "#2b87a3", 
 const ava = (name, id) => html`<span class="ava" style="background:${HUES[id % HUES.length]}" aria-hidden="true">${name[0]}</span>`;
 
 // ---------- 서버 ----------
+// 시세는 서버에서 2초마다 한 번 바뀐다. 모든 화면이 그 직후에 새로 받아서 같은 값을 같은 때에 본다.
+const TICK = 2000;
+let tickAt = 0;
+const untilTick = every => {
+  const now = performance.now(); let t = tickAt || now;
+  while (t < now + 50) t += TICK;
+  return t - now + Math.max(0, Math.round(every / TICK) - 1) * TICK + 200 + Math.random() * 100;
+};
 async function api(path, data) {
   let r, j;
   try {
     r = await fetch("/api/" + path, data === undefined ? {} :
       { method: "POST", headers: { "Content-Type": "application/json", "X-App": "1" }, body: JSON.stringify(data) });
+    const left = r.headers.get("X-Next-Tick"); if (left != null) tickAt = performance.now() + +left;
     j = await r.json();
   } catch { throw new Error("서버에 연결할 수 없어요. 인터넷 연결을 확인해 주세요."); }
   if (!r.ok) throw Object.assign(new Error(j.error || "문제가 생겼어요."), { code: r.status });

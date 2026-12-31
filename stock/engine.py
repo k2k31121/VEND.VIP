@@ -90,13 +90,19 @@ def prune(con, now):
     con.execute("DELETE FROM candles WHERE tf=60 AND t<?", (now - 3 * 86400,))
     con.execute("DELETE FROM candles WHERE tf=300 AND t<?", (now - 14 * 86400,))
     con.execute("DELETE FROM news WHERE auto=1 AND created<?", (now - 14 * 86400,))
+    con.execute("DELETE FROM sent WHERE created<?", (now - 7 * 86400,))
     con.execute("DELETE FROM notifs WHERE created<?", (now - 30 * 86400,))
+
+
+def until_tick():
+    """다음 시세까지 남은 시간(초). 시세는 시계의 2초 눈금마다 바뀐다."""
+    return TICK - time.time() % TICK
 
 
 def run():
     last, last_prune = time.time(), 0
     while True:
-        time.sleep(TICK)
+        time.sleep(until_tick())
         now = time.time()
         try:
             with db.tx() as con:

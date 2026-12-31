@@ -59,7 +59,7 @@ function showNotice(p) {
 }
 
 // ---------- 종목 ----------
-const TOOLS = { move: "옮기기", pen: "펜", line: "선", h: "가로선", rect: "네모", fib: "되돌림", memo: "메모", erase: "지우개" };
+const TOOLS = { move: "옮기기", pen: "펜", line: "선", h: "가로선", rect: "네모", fib: "되돌림", memo: "글자", erase: "지우개" };
 const COLORS = [["--ink", "검정"], ["--up", "빨강"], ["--down", "파랑"], ["--sun", "노랑"], ["--main", "초록"]];
 const saved = (k, d) => { try { return JSON.parse(localStorage[k]) ?? d; } catch { return d; } };
 const store = (k, v) => { try { localStorage[k] = JSON.stringify(v); } catch { toast("저장 공간이 부족해요", { bad: true }); } };
@@ -74,7 +74,8 @@ PAGES.s = (main, id) => {
     <div class="seg" data-g="mode" id="mode"><button data-mode="line">선</button><button data-mode="candle">봉</button></div></div>
     <div class="tools-row"><button data-pen aria-expanded="false">그리기</button><button data-ind>지표</button><button data-zoom="0.7" aria-label="확대">＋</button><button data-zoom="1.4" aria-label="축소">－</button><button data-full>크게 보기</button></div>
     <div id="pens" hidden><div class="chips" data-g="pen">${Object.entries(TOOLS).map(([k, l]) => html`<button data-tool="${k}">${l}</button>`)}</div>
-    <div class="tools-row"><span class="dots">${COLORS.map(([k, l]) => html`<button data-color="${k}" aria-label="${l}" style="background:var(${k})"></button>`)}</span><button data-magnet aria-pressed="false">자석</button><button data-undo>되돌리기</button><button data-wipe>모두 지우기</button></div><p class="hint">${matchMedia("(pointer:fine)").matches ? "Ctrl을 누르고 그리면 봉에 딱 붙어요. Shift는 각도 맞추기, Ctrl+Z는 되돌리기, Delete는 지우기예요." : "자석을 켜면 봉에 딱 붙어요. 두 손가락으로 확대할 수 있어요."}</p></div></section>
+    <div class="tools-row"><span class="dots">${COLORS.map(([k, l]) => html`<button data-color="${k}" aria-label="${l}" style="background:var(${k})"></button>`)}<input type="color" id="anycolor" value="#8a4fd0" aria-label="색 직접 고르기" title="색 직접 고르기"></span><button data-magnet aria-pressed="false">자석</button><button data-undo>되돌리기</button><button data-wipe>모두 지우기</button><button data-edit hidden>글자 고치기</button><button data-del hidden>이것만 지우기</button></div>
+    <div class="sliders">${[["o", "투명도", 0, 90, 5], ["b", "굵기", 1, 10, .5], ["f", "채우기", 0, 100, 5]].map(([k, l, a, z, st]) => html`<label data-row="${k}"><span>${l}</span><input type="range" data-st="${k}" min="${a}" max="${z}" step="${st}"><b></b></label>`)}</div><p class="hint">${matchMedia("(pointer:fine)").matches ? "그린 것은 언제든 끌어서 옮겨요. 글자는 두 번 누르면 고쳐요. Ctrl을 누르고 그리면 봉에 딱 붙어요. Shift는 각도 맞추기, Ctrl+Z는 되돌리기, Delete는 지우기예요." : "그린 것은 언제든 끌어서 옮겨요. 글자는 두 번 누르면 고쳐요. 자석을 켜면 봉에 딱 붙어요. 두 손가락으로 확대할 수 있어요."}</p></div></section>
     <div id="holding"></div><section class="card" id="facts"></section><section class="card" id="book"></section><div id="snews"></div></div>
     <aside class="card order" id="order"><button class="x" data-shut aria-label="주문창 닫기" id="grab"></button><div class="seg" data-g="sides" id="sides"></div><form novalidate id="of"></form></aside></div>
     <div class="cta"><button class="btn sell" data-open="SELL">판매하기</button><button class="btn red" data-open="BUY">구매하기</button></div>`);
@@ -83,14 +84,38 @@ PAGES.s = (main, id) => {
   let lastTf = 0;
   ch.shapes = saved("draw" + id, []); ch.magnet = saved("magnet", false); ch.ind = saved("ind", {});
   ch.onchange = () => store("draw" + id, ch.shapes);
-  ch.onmemo = add => formPopup("메모", [{ k: "text", label: "내용", ph: "예: 여기서 사기" }], "붙이기", async v => {
-    const t = v.text.trim().slice(0, 40); if (!t) throw new Error("내용을 입력해 주세요."); add(t);
+  ch.onmemo = (old, add) => formPopup(old ? "글자 고치기" : "글자 넣기", [{ k: "text", label: "내용", value: old, ph: "예: 여기서 사기", hint: "60자까지" }], old ? "고치기" : "넣기", async v => {
+    const t = v.text.trim().slice(0, 60); if (!t) throw new Error("내용을 입력해 주세요."); add(t);
   });
-  const pens = (tool, color = ch.color) => {
-    ch.tool = tool; ch.color = color; ch.hover = null; $("#pens").hidden = !tool; $("#chart").style.touchAction = tool ? "none" : "";
+  Object.assign(ch.style, saved("style", {}));
+  // 고른 그림이 있으면 그 그림의 설정을, 없으면 다음에 그릴 설정을 보여 준다
+  const panel = () => {
+    const s = ch.picked, st = s || ch.style, kind = s ? s.k : ch.tool, color = s ? s.c : ch.style.c;
+    document.querySelectorAll("[data-color]").forEach(b => b.classList.toggle("on", b.dataset.color === color));
+    const any = $("#anycolor"); any.classList.toggle("on", color[0] === "#"); if (color[0] === "#") any.value = color;
+    const v = { o: Math.round((1 - (st.o ?? 1)) * 100), b: st.b ?? 2.5, f: Math.round((st.f ?? .15) * 100) };
+    document.querySelectorAll("[data-st]").forEach(i => { const k = i.dataset.st; if (+i.value !== v[k]) i.value = v[k]; i.nextElementSibling.textContent = k === "b" ? v[k] : v[k] + "%"; });
+    $("[data-row=f]").hidden = !["rect", "memo"].includes(kind);
+    $("[data-row=b] span").textContent = kind === "memo" ? "글자 크기" : "굵기";
+    $("[data-edit]").hidden = !(s && s.k === "memo"); $("[data-del]").hidden = !s;
+  };
+  const restyle = (k, v) => { ch.style[k] = v; store("style", ch.style); if (ch.picked) ch.picked[k] = v; ch.draw(); panel(); };
+  let sliding = false;
+  const live = e => {
+    const k = e.target.dataset.st, any = e.target.id === "anycolor"; if (!k && !any) return;
+    if (ch.picked && !sliding) { sliding = true; ch.remember(); }  // 끄는 동안의 변화는 되돌리기 한 번으로
+    if (any) restyle("c", e.target.value); else restyle(k, k === "o" ? 1 - e.target.value / 100 : k === "f" ? e.target.value / 100 : +e.target.value);
+  };
+  $("#pens").addEventListener("input", live);
+  $("#pens").addEventListener("change", () => { if (sliding) { sliding = false; ch.onchange(); } });
+  ch.onpick = () => { if (ch.picked && !ch.tool) pens("move"); else panel(); };
+  ch.ondone = () => pens("move", true);
+  const pens = (tool, keep) => {
+    if (!keep && tool !== "move") ch.picked = null;
+    ch.tool = tool; ch.hover = null; $("#pens").hidden = !tool; $("#chart").style.touchAction = tool ? "none" : "";
     $("[data-pen]").classList.toggle("on", !!tool); $("[data-pen]").setAttribute("aria-expanded", !!tool);
     document.querySelectorAll("[data-tool]").forEach(b => b.classList.toggle("on", b.dataset.tool === tool));
-    document.querySelectorAll("[data-color]").forEach(b => b.classList.toggle("on", b.dataset.color === color));
+    panel();
     $("[data-magnet]").classList.toggle("on", ch.magnet); $("[data-magnet]").setAttribute("aria-pressed", ch.magnet);
     glide($("#pens")); ch.draw();
   };
@@ -152,11 +177,13 @@ PAGES.s = (main, id) => {
     if ("pen" in x) pens(ch.tool ? null : "pen");
     if (x.tool) pens(x.tool);
     if (x.color) {
-      if (ch.picked && (!ch.tool || ch.tool === "move")) { ch.remember(); ch.picked.c = x.color; ch.onchange(); }  // 고른 그림의 색도 바꾼다
-      pens(ch.tool === "erase" ? "pen" : ch.tool, x.color);
+      if (ch.picked) ch.remember();
+      restyle("c", x.color); if (ch.picked) ch.onchange();
     }
     if ("undo" in x) ch.undo();
-    if ("magnet" in x) { ch.magnet = !ch.magnet; store("magnet", ch.magnet); pens(ch.tool); }
+    if ("edit" in x) ch.editText(ch.picked);
+    if ("del" in x) ch.remove(ch.picked);
+    if ("magnet" in x) { ch.magnet = !ch.magnet; store("magnet", ch.magnet); pens(ch.tool, true); }
     if ("wipe" in x && ch.shapes.length && await ask("그림을 모두 지울까요?", "이 종목에 그린 것이 모두 사라져요.", "모두 지우기", true)) { ch.remember(); ch.shapes = []; ch.picked = null; ch.onchange(); ch.draw(); }
     if (x.zoom) { ch.zoom(ch.count * x.zoom); ch.draw(); }
     if ("full" in x) full();
@@ -218,7 +245,7 @@ const orderList = a => a.length ? html`<h3 style="margin:18px 0 4px">기다리�
 
 // ---------- 내 자산 ----------
 PAGES.me = main => ({
-  every: 3000, async load() {
+  every: 2000, async load() {
     const p = await api("portfolio");
     const st = (a, b) => html`<div class="stat"><span>${a}</span><b>${b}</b></div>`;
     put(main, html`<section class="card"><span class="sub">내 총자산</span><div class="big">${roll("total", p.total, won(p.total))}</div><span class="${tone(p.pnl)}">평가손익 ${sign(p.pnl)}원</span>
@@ -242,15 +269,16 @@ PAGES.bank = main => {
   $("#send").onclick = () => {
     const d = formPopup("누구에게 보낼까요?", [{ k: "account", label: "받는 계좌번호", ph: "0000-0000", hint: "숫자 8자리" }], "다음", async v => {
       const r = await api("lookup?account=" + encodeURIComponent(v.account));
+      const key = Date.now().toString(36) + Math.random().toString(36).slice(2);  // 다시 눌러도 한 번만 보내진다
       setTimeout(() => formPopup(`${r.name}님에게 보내기`, [{ k: "amount", label: "금액", type: "money", ph: "0" }, { k: "memo", label: "메모 (선택)" }], "보내기", async v => {
-        await api("transfer", { account: r.account, amount: v.amount, memo: v.memo });
+        await api("transfer", { account: r.account, amount: v.amount, memo: v.memo, key });
         toast(`${r.name}님에게 ${won(v.amount)}을 보냈어요`); cheer();
       }, { intro: html`<p class="sub">${r.account} · 보낼 수 있는 돈 ${won(ME.cash - ME.locked)}${r.fee ? html`<br>수수료 ${won(r.fee)}` : ""}</p>` }));
     });
     $("[name=account]", d).inputMode = "numeric";
   };
   let firstLoad = true;
-  return { every: 4000, async load() {
+  return { every: 2000, async load() {
     const [l] = await Promise.all([api("ledger"), loadMe()]);
     put("#cash", roll("cash", ME.cash - ME.locked, won(ME.cash - ME.locked))); put("#lock", html`${ME.locked ? `주문에 묶인 돈 ${won(ME.locked)} 제외` : ""}`);
     newest = l; draw(); if (firstLoad) { $("#more").hidden = l.length < 50; firstLoad = false; }
@@ -275,14 +303,14 @@ PAGES.ranking = main => {
 // ---------- 혜택: 이벤트·대회 ----------
 const phase = (c, now) => c.status === "DONE" || now >= c.ends ? ["종료", ""] : now < c.starts ? ["시작 전", "blue"] : ["진행 중", "red"];
 PAGES.events = main => ({
-  every: 10000, async load() {
+  every: 4000, async load() {
     const d = await api("events");
     put(main, html`<div class="pad"><h1>이벤트와 대회</h1></div><section class="card"><h2 style="margin-bottom:8px">받을 수 있는 혜택</h2>${d.events.length ? html`<div class="list">${d.events.map(e => html`<div class="item"><span class="mid"><b>${e.title}</b><small class="pre">${e.body && e.body + "\n"}${e.kind === "DAILY" ? "매일" : "한 번"} ${won(e.reward)}${e.starts > d.now ? ` · ${when(e.starts)} 시작` : e.ends ? ` · ${left(e.ends - d.now)} 남음` : ""}</small></span><button class="btn s" data-claim="${e.id}" ${e.claimed || e.starts > d.now ? new Raw("disabled") : ""}>${e.claimed ? "받았어요" : e.starts > d.now ? "곧 시작" : "받기"}</button></div>`)}</div>` : html`<p class="empty">진행 중인 이벤트가 없어요.</p>`}</section>
       <section class="card"><h2 style="margin-bottom:8px">투자 대회</h2>${d.contests.length ? html`<div class="list">${d.contests.map(c => { const [l, t] = phase(c, d.now); return html`<a class="item" href="#/contest/${c.id}"><span class="mid"><b>${c.title}</b><small>${l === "종료" ? when(c.ends) + " 종료" : l === "시작 전" ? when(c.starts) + " 시작" : left(c.ends - d.now) + " 남음"} · ${n(c.count)}명 · 1등 ${short(c.prizes[0])}</small></span>${c.joined && html`<span class="tag">참가</span>`}<span class="tag ${t}">${l}</span></a>`; })}</div>` : html`<p class="empty">아직 열린 대회가 없어요.</p>`}</section>`);
   }
 });
 PAGES.contest = (main, id) => ({
-  every: 5000, async load() {
+  every: 4000, async load() {
     const d = await api("contests/" + Number(id)), c = d.contest, [l, t] = phase(c, d.now);
     put(main, html`<section class="card"><span class="tag ${t}">${l}</span><h1 style="margin:8px 0">${c.title}</h1><p class="sub pre">${c.body}</p>
       <div class="kv" style="margin:20px 0"><div><span>기간</span><b>${when(c.starts)} ~ ${when(c.ends)}</b></div><div><span>참가자</span><b>${n(c.count)}명</b></div>${c.prizes.map((p, i) => html`<div><span>${i + 1}등 상금</span><b>${won(p)}</b></div>`)}</div>
@@ -294,11 +322,11 @@ PAGES.contest = (main, id) => ({
 
 // ---------- 뉴스·알림·프로필 ----------
 const NEWS_TABS = { "": "전체", notice: "공지", company: "기업", world: "세계·업종" };
-PAGES.news = (main, cat = "") => ({ every: 15000, async load() {
+PAGES.news = (main, cat = "") => ({ every: 2000, async load() {
   const a = await api("news?cat=" + encodeURIComponent(cat));
   put(main, html`<div class="pad"><h1>뉴스</h1></div><section class="card"><div class="chips" data-g="news" style="margin-bottom:10px">${Object.entries(NEWS_TABS).map(([k, l]) => html`<a href="#/news/${k}" class="${k === cat ? "on" : ""}">${l}</a>`)}</div>${a.length ? html`<div class="list">${a.map(newsItem)}</div>` : html`<p class="empty">아직 뉴스가 없어요.</p>`}</section>`);
 } });
-PAGES.notifs = main => ({ every: 5000, async load() {
+PAGES.notifs = main => ({ every: 2000, async load() {
   const a = await api("notifs");
   put(main, html`<div class="pad"><h1>알림</h1></div><section class="card">${a.length ? html`<div class="list">${a.map(x => html`<a class="item" href="${x.link || "#/notifs"}"><span class="mid"><b>${x.title}</b><small>${x.body && html`${x.body}<br>`}${ago(x.created)}</small></span>${x.seen ? "" : html`<span class="dot" aria-label="새 알림"></span>`}</a>`)}</div>` : html`<p class="empty">받은 알림이 없어요.<br>체결, 입금, 목표 가격 알림이 여기에 모여요.</p>`}</section>`);
   if (a.some(x => !x.seen)) { await api("notifs/seen", {}); setBadge(0); }

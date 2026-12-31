@@ -381,3 +381,30 @@ def test_migrates_old_database():
     db.migrate(con)
     db.migrate(con)
     assert con.execute("SELECT category FROM news").fetchone()[0] == "NOTICE"
+
+
+def test_transfer_retry_sends_once(user, user2):
+    for _ in range(3):
+        user.post("/api/transfer", account=user2.u["account"], amount=1000, key="same")
+    user.post("/api/transfer", account=user2.u["account"], amount=1000, key="other")
+    assert (user.cash, user2.cash) == (998_000, 1_002_000)
+
+
+def test_concurrent_transfers_never_lose_or_create_money(user, user2):
+    from concurrent.futures import ThreadPoolExecutor
+    def send(i):
+        me, to = (user, user2) if i % 2 else (user2, user)
+        c = A.app.test_client()
+        c.post("/api/login", json={"email": me.u["email"], "password": "password1"}, headers=H)
+        return c.post("/api/transfer", json={"account": to.u["account"], "amount": 400_000}, headers=H).status_code
+    with ThreadPoolExecutor(8) as ex:
+        codes = list(ex.map(send, range(24)))
+    assert set(codes) <= {200, 400} and 200 in codes
+    assert user.cash >= 0 and user2.cash >= 0 and user.cash + user2.cash == 2_000_000
+
+
+def test_everyone_sees_the_same_market(user, user2):
+    strip = lambda m: {k: v for k, v in m.items() if k != "now"}
+    assert strip(user.get("/api/market")) == strip(user2.get("/api/market"))
+    a, b = user.get("/api/stocks/1"), user2.get("/api/stocks/1")
+    assert (a["stock"], a["candles"], a["news"]) == (b["stock"], b["candles"], b["news"])

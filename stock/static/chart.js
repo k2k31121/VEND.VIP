@@ -26,7 +26,7 @@ class StockChart {
     go(t0);
   }
   constructor(cv, info) {
-    Object.assign(this, { cv, info, data: [], mode: "line", tf: 60, count: 90, off: 0, hover: null, avg: null, tool: null, color: "--ink", shapes: [], past: [], ind: {}, magnet: false, picked: null });
+    Object.assign(this, { cv, info, data: [], mode: "line", tf: 60, count: 90, off: 0, hover: null, avg: null, tool: null, style: { c: "--ink", o: 1, b: 2.5, f: .15 }, shapes: [], past: [], ind: {}, magnet: false, picked: null });
     const pts = new Map(), xy = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     let drag = null, pinch = null;
     cv.onpointerdown = e => {
@@ -55,6 +55,9 @@ class StockChart {
     };
     cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); drag = null; if (pts.size < 2) pinch = null; if (this.shape) this.finish(); if (this.held) { if (this.held.moved) this.onchange(); else this.past.pop(); this.held = null; } };
     cv.onpointerleave = e => { if (!cv.hasPointerCapture(e.pointerId)) pts.delete(e.pointerId); this.hover = this.snapped = null; this.draw(); };
+    // 손가락이 그림 위에 닿으면 화면을 스크롤하지 않고 그림을 옮긴다
+    cv.addEventListener("touchstart", e => { if (this.held || this.tool) e.preventDefault(); }, { passive: false });
+    cv.ondblclick = e => { const s = this.nearest(xy(e), 12); if (s && s.k === "memo") this.editText(s); };
     cv.oncontextmenu = e => { if (this.tool || e.ctrlKey) e.preventDefault(); };
     cv.addEventListener("wheel", e => { e.preventDefault(); this.zoom(this.count * (e.deltaY > 0 ? 1.15 : .87)); this.draw(); }, { passive: false });
     this.ro = new ResizeObserver(() => this.draw()); this.ro.observe(cv);
@@ -94,9 +97,10 @@ class StockChart {
     return [this.timeAt(p[0]), this.priceAt(p[1])];
   }
   // ---------- 고르기·옮기기 ----------
+  editText(s) { this.held = null; this.onmemo(s.text, text => { this.remember(); s.text = text; this.onchange(); this.draw(); }); }
   remember() { this.past.push(JSON.stringify(this.shapes)); if (this.past.length > 60) this.past.shift(); }
-  undo() { if (this.past.length) { this.shapes = JSON.parse(this.past.pop()); this.picked = null; this.onchange(); this.draw(); } }
-  remove(s) { this.remember(); this.shapes = this.shapes.filter(x => x !== s); this.picked = null; this.onchange(); this.draw(); }
+  undo() { if (this.past.length) { this.shapes = JSON.parse(this.past.pop()); this.picked = null; this.onchange(); this.draw(); this.onpick(); } }
+  remove(s) { this.remember(); this.shapes = this.shapes.filter(x => x !== s); this.picked = null; this.onchange(); this.draw(); this.onpick(); }
   nearest(p, r = 10) {
     const a = this.shapes.map(s => [this.distance(s, p), s]).filter(x => x[0] < r).sort((a, b) => a[0] - b[0])[0];
     return a ? a[1] : null;
@@ -105,7 +109,7 @@ class StockChart {
     const r = e.pointerType === "mouse" ? 10 : 22, s0 = this.picked;
     const end = s => s && !["pen", "h"].includes(s.k) ? s.p.findIndex(([t, v]) => Math.hypot(this.xOf(t) - p[0], this.yOf(v) - p[1]) < r + 2) : -1;
     const s = end(s0) >= 0 ? s0 : this.nearest(p, r);
-    this.picked = s; this.draw();
+    this.picked = s; this.draw(); if (s !== s0) this.onpick();
     if (!s) return false;
     this.remember(); this.held = { s, i: end(s), p, was: s.p.map(q => [...q]), moved: false };
     return true;
@@ -126,51 +130,61 @@ class StockChart {
       return;
     }
     const a = this.point(p, e);
-    if (this.tool === "memo") { this.onmemo(text => { this.remember(); this.shapes.push({ k: "memo", c: this.color, p: [a], text }); this.onchange(); this.draw(); }); return; }
-    this.shape = { k: this.tool, c: this.color, p: this.tool === "pen" || this.tool === "h" ? [a] : [a, a] }; this.px = p; this.far = 0;
+    const one = ["pen", "h", "memo"].includes(this.tool);
+    this.shape = { k: this.tool, ...this.style, p: one ? [a] : [a, a] }; this.px = p; this.far = 0;
   }
   extend(p, e) {
     const s = this.shape, d = Math.hypot(p[0] - this.px[0], p[1] - this.px[1]);
     this.far = Math.max(this.far, d);
     if (s.k === "pen") { if (d > 3 && s.p.length < 600) { s.p.push([this.timeAt(p[0]), this.priceAt(p[1])]); this.px = p; } }
-    else if (s.k === "h") s.p[0] = this.point(p, e);
+    else if (s.k === "h" || s.k === "memo") s.p[0] = this.point(p, e);
     else s.p[1] = this.point(p, e, s.p[0]);
   }
   finish() {
     const s = this.shape; this.shape = this.snapped = null;
-    if (s.k === "h" || (s.k === "pen" ? s.p.length > 1 : this.far > 6)) { this.remember(); this.shapes.push(s); this.picked = s; this.onchange(); }  // 실수로 톡 누른 것은 버린다
+    if (s.k === "memo") {
+      this.onmemo("", text => { s.text = text; this.remember(); this.shapes.push(s); this.picked = s; this.onchange(); this.ondone(); });
+      return this.draw();
+    }
+    if (s.k === "h" || (s.k === "pen" ? s.p.length > 1 : this.far > 6)) { this.remember(); this.shapes.push(s); this.picked = s.k === "pen" ? null : s; this.onchange(); if (s.k !== "pen") this.ondone(); }  // 실수로 톡 누른 것은 버린다
     this.draw();
   }
   distance(s, [x, y]) {
     const P = s.p.map(([t, v]) => [this.xOf(t), this.yOf(v)]);
     const seg = ([a, b], [c, d]) => { const l = (c - a) ** 2 + (d - b) ** 2 || 1, k = Math.max(0, Math.min(1, ((x - a) * (c - a) + (y - b) * (d - b)) / l)); return Math.hypot(x - a - k * (c - a), y - b - k * (d - b)); };
     if (s.k === "h") return Math.abs(y - P[0][1]);
-    if (s.k === "memo") return x > P[0][0] - 10 && x < P[0][0] + (s.w || 60) + 10 ? Math.abs(y - P[0][1]) : 999;
-    if (s.k === "rect" || s.k === "fib") { const [[a, b], [c, d]] = P; return Math.min(seg([a, b], [c, b]), seg([c, b], [c, d]), seg([c, d], [a, d]), seg([a, d], [a, b])); }
+    if (s.k === "memo") return x > P[0][0] - 8 && x < P[0][0] + (s.w || 60) + 8 && Math.abs(y - P[0][1]) < this.fontOf(s) ? 0 : 999;
+    if (s.k === "rect" || s.k === "fib") { const [[a, b], [c, d]] = P, inside = (x - a) * (x - c) < 0 && (y - b) * (y - d) < 0;
+      if (inside && (this.tool === "move" || s === this.picked)) return 6;  // 안쪽을 잡아도 옮겨진다
+      return Math.min(seg([a, b], [c, b]), seg([c, b], [c, d]), seg([c, d], [a, d]), seg([a, d], [a, b])); }
     return P.length < 2 ? 999 : Math.min(...P.slice(1).map((q, i) => seg(P[i], q)));
   }
+  fontOf(s) { return 9 + (s.b ?? 2.5) * 2.4; }
   paint(c, s, pw) {
-    const P = s.p.map(([t, v]) => [this.xOf(t), this.yOf(v)]), col = css(s.c), [a, b] = P;
-    c.strokeStyle = c.fillStyle = col; c.lineWidth = 2.4; c.lineJoin = c.lineCap = "round"; c.beginPath();
+    const P = s.p.map(([t, v]) => [this.xOf(t), this.yOf(v)]), col = s.c[0] === "#" ? s.c : css(s.c), [a, b] = P, o = s.o ?? 1, fat = s.b ?? 2.5;
+    c.save(); c.globalAlpha = o; c.strokeStyle = c.fillStyle = col; c.lineWidth = fat; c.lineJoin = c.lineCap = "round"; c.beginPath();
     if (s.k === "h") {
       c.moveTo(0, a[1]); c.lineTo(pw, a[1]); c.stroke(); c.textAlign = "left"; c.fillText(won(s.p[0][1]), 6, a[1] - 9);
     } else if (s.k === "rect") {
       const box = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])];
-      c.roundRect(...box, Math.min(8, box[2] / 2, box[3] / 2)); c.globalAlpha = .12; c.fill(); c.globalAlpha = 1; c.stroke();
+      c.roundRect(...box, Math.min(8, box[2] / 2, box[3] / 2)); c.globalAlpha = o * (s.f ?? .15); c.fill(); c.globalAlpha = o; c.stroke();
     } else if (s.k === "fib") {
-      const l = Math.min(a[0], b[0]), r = Math.max(a[0], b[0]); c.textAlign = "left"; c.lineWidth = 1.5;
+      const l = Math.min(a[0], b[0]), r = Math.max(a[0], b[0]); c.textAlign = "left"; c.lineWidth = fat * .6;
       for (const f of [0, .236, .382, .5, .618, 1]) {
         const v = s.p[1][1] + (s.p[0][1] - s.p[1][1]) * f, y = this.yOf(v);
         c.beginPath(); c.moveTo(l, y); c.lineTo(Math.max(r, l + 60), y); c.stroke(); c.fillText(`${+(f * 100).toFixed(1)}%  ${n(v)}`, l + 4, y - 8);
       }
     } else if (s.k === "memo") {
-      c.textAlign = "left"; s.w = c.measureText(s.text).width + 20;
-      c.roundRect(a[0], a[1] - 13, s.w, 26, 13); c.fill(); c.fillStyle = s.c === "--sun" ? "#2c2000" : css("--card"); c.fillText(s.text, a[0] + 10, a[1] + 1);
+      const z = this.fontOf(s), h = z * 1.7; c.textAlign = "left"; c.font = `700 ${z}px "Pretendard Variable",sans-serif`;
+      s.w = c.measureText(s.text || "글자").width + z * 1.2;
+      c.roundRect(a[0], a[1] - h / 2, s.w, h, h / 2); c.globalAlpha = o * (s.f ?? .15); c.fill(); c.globalAlpha = o; c.fillText(s.text || "글자", a[0] + z * .6, a[1] + 1);
+      if (s === this.picked) { c.lineWidth = 1.5; c.setLineDash([4, 4]); c.stroke(); c.setLineDash([]); }
     } else { P.forEach(q => c.lineTo(...q)); c.stroke(); }
+    c.globalAlpha = 1;
     if (s === this.picked && s.k !== "memo") for (const q of s.k === "pen" ? [P[0], P.at(-1)] : s.k === "h" ? [[pw / 2, a[1]]] : P) {
       c.beginPath(); c.arc(q[0], q[1], 6, 0, 7); c.fillStyle = css("--card"); c.fill(); c.lineWidth = 2.4; c.stroke();
     }
-    c.lineWidth = 1;
+    c.restore();
   }
   label(t, full) {
     const d = new Date(t * 1000);

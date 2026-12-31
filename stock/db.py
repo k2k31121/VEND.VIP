@@ -60,6 +60,9 @@ CREATE TABLE IF NOT EXISTS ledger(
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, type TEXT NOT NULL,
   amount INTEGER NOT NULL, balance INTEGER NOT NULL, memo TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS ledger_user ON ledger(user_id, id);
+CREATE TABLE IF NOT EXISTS sent(                  -- 처리한 이체 요청. 같은 요청이 다시 와도 한 번만 보낸다
+  user_id INTEGER NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL, created REAL NOT NULL,
+  PRIMARY KEY(user_id, key)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS news(
   id INTEGER PRIMARY KEY, stock_id INTEGER, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
   popup INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL);
@@ -134,6 +137,7 @@ def tx():
 def ro():
     con = connect()
     try:
+        con.execute("BEGIN")  # 한 화면의 가격·잔액·뉴스가 모두 같은 순간의 값이 되게 한다
         yield con
     finally:
         con.close()

@@ -22,7 +22,7 @@ async function refresh() {
     if (e.code === 401) { ME = null; shell(); location.hash = "#/login"; return; }
     if (!page.ready) put("#main", html`<section class="card empty">${e.message}<br><a class="btn soft" href="#/">홈으로</a></section>`);
   }
-  if (t === token && page === cur && page.every) timer = setTimeout(() => document.hidden ? 0 : refresh(), page.every);
+  if (t === token && page === cur && page.every) timer = setTimeout(() => document.hidden ? 0 : refresh(), untilTick(page.every));
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); pollNotifs(); } });
 
@@ -55,7 +55,7 @@ async function pollNotifs() {
       lastNotif = a.length ? a[0].id : 0;
     } catch { /* 다음 주기에 다시 시도 */ }
   }
-  nt = setTimeout(pollNotifs, 4000);
+  nt = setTimeout(pollNotifs, untilTick(TICK));
 }
 
 // 여러 화면에서 함께 쓰는 버튼

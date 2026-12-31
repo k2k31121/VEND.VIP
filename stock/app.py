@@ -63,6 +63,7 @@ def headers(r):
     r.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
     if request.path.startswith("/api/"):
         r.headers["Cache-Control"] = "no-store"
+        r.headers["X-Next-Tick"] = str(int(engine.until_tick() * 1000))
     return r
 
 
@@ -540,8 +541,12 @@ def transfer():
     b = body()
     amount = number(b, "amount", "금액", 1, MAX_MONEY, True)
     memo = text(b, "memo", "메모", 0, 30)
+    key = text(b, "key", "요청 번호", 0, 40)
     me_ = g.user
     with db.tx() as con:
+        done = key and con.execute("SELECT name FROM sent WHERE user_id=? AND key=?", (me_["id"], key)).fetchone()
+        if done:
+            return jsonify(ok=True, name=done["name"])
         s = db.settings(con)
         fee = int(s["transfer_fee"])
         if s["transfer_open"] != "1":
@@ -556,6 +561,8 @@ def transfer():
         if fee:
             db.move_cash(con, me_["id"], -fee, "이체 수수료")
         db.move_cash(con, to["id"], amount, "이체 입금", f"{me_['name']} {me_['account']}{tail}")
+        if key:
+            con.execute("INSERT INTO sent VALUES(?,?,?,?)", (me_["id"], key, to["name"], time.time()))
     return jsonify(ok=True, name=to["name"])
 
 
