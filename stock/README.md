@@ -16,6 +16,7 @@ python app.py            # http://localhost:8000
 |---|---|
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | 첫 소유자 계정 지정 |
 | `PORT` | 포트 (기본 8000) |
+| `HOST` | `127.0.0.1`이면 그 컴퓨터 안에서만 접속. 다른 사이트와 함께 운영하거나 터널·프록시를 쓸 때 권장 |
 | `STOCK_DATA_DIR` | 데이터 폴더 (기본 `stock/data`). **이 폴더를 백업하세요** |
 | `HTTPS=1` | HTTPS로 운영할 때 켜기 (로그인 쿠키 보호) |
 

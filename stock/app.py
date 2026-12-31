@@ -1184,4 +1184,4 @@ if __name__ == "__main__":
     engine.start()
     port = int(os.environ.get("PORT", 8000))
     print(f"  http://localhost:{port}", flush=True)
-    serve(app, host="0.0.0.0", port=port, threads=8)
+    serve(app, host=os.environ.get("HOST", "0.0.0.0"), port=port, threads=8)
